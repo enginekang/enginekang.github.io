@@ -99,14 +99,14 @@ const isBuildFile = request => {
 
 self.addEventListener('activate',  event => {
   console.log('service worker activated.')
-  // Old pages contain the previous footer and profile links.
+  // Refresh cached navigation and its stylesheet together when the worker updates.
   event.waitUntil(caches.open(RUNTIME).then(async cache => {
     const entries = await cache.keys();
     const stale = entries.filter(request => {
       const { origin, pathname } = new URL(request.url);
-      const sitePage = origin === self.location.origin &&
-        (pathname.endsWith(".html") || !endWithExtension(request));
-      return isBuildFile(request) || sitePage;
+      return origin === self.location.origin &&
+        (isBuildFile(request) || !endWithExtension(request) ||
+          pathname.endsWith(".html") || pathname === "/css/notebook.css");
     });
     await Promise.all(stale.map(request => cache.delete(request)));
     return self.clients.claim();

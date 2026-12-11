@@ -72,10 +72,9 @@ def grouped_posts(root: Path, topics: list):
 
 def generate_html(groups: dict, topics: list) -> str:
     lines = [
-        "---", "layout: notebook", "section: resources", "title: 文章分类",
-        "description: 从下面的技术方向选读，每个方向优先列出推荐文章。",
+        "---", "layout: notebook", "permalink: /", "title: 首页",
         "---", "", '<div class="index-layout">',
-        '<nav class="topic-menu" aria-label="文章主分类"><h2>浏览方向</h2><ul>',
+        '<nav class="topic-menu" aria-label="文章主分类"><h2>浏览方向 <span class="index-count">共 {{ site.posts.size }} 篇</span></h2><ul>',
     ]
     active = [topic for topic in topics if groups[topic["id"]]]
     for topic in active:
@@ -92,7 +91,7 @@ def generate_html(groups: dict, topics: list) -> str:
             f'<h2 id="{key}-heading">{title} <span class="index-count">{len(posts)} 篇</span></h2>',
             f'<p>{escape(topic["summary"])}</p>', '<ul class="index-list">',
         ]
-        # Put the same introductory article first on the home page and in its topic.
+        # Put the introductory article first in its topic.
         lead = topic.get("lead")
         for _, rel, name, url, subtitle in sorted(posts, key=lambda entry: "_posts/" + entry[1] != lead):
             first_read = lead == "_posts/" + rel
