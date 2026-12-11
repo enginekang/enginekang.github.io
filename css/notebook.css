@@ -4,8 +4,13 @@
 .notebook a { color:var(--teal); text-underline-offset:.18em; }
 .notebook a:hover, .notebook a:focus-visible { text-decoration:underline; }
 .notebook a:focus-visible { outline:2px solid currentColor; outline-offset:4px; }
-.notebook .journal-hero { margin:0; color:#f7fcfc; background:#152d38 linear-gradient(110deg,#10242e 5%,#163544 68%,#204951); border-bottom:4px solid #6bb8af; }
-.journal-hero h1 { padding:76px 0 22px; font-size:clamp(20px,3vw,36px); line-height:1.4; text-wrap:balance; }
+.notebook .journal-hero {
+ margin:0; color:#f7fcfc; border-bottom:4px solid #6bb8af;
+ background-color:#152d38;
+ background-image:linear-gradient(to bottom,rgba(9,18,24,.58),rgba(9,18,24,.38) 45%,rgba(9,18,24,.55)),var(--header-image);
+ background-position:center 30%;
+}
+.journal-hero h1 { padding:clamp(76px,8vw,120px) 0 clamp(22px,3.5vw,56px); font-size:clamp(20px,3vw,36px); line-height:1.4; text-wrap:balance; }
 .journal-hero h1 span { white-space:nowrap; }
 .journal-body { padding-top:38px; padding-bottom:54px; font-size:16px; }
 .journal-body h2 { margin:0 0 21px; font-size:26px; letter-spacing:-.035em; }
