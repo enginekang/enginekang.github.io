@@ -2,7 +2,7 @@
 layout: post
 title: "GPU-driven 植被渲染：从源码追到间接绘制"
 subtitle: "Unity 2020.3 源码阅读：CPU 批次、可见列表与 HiZ"
-date: 2026-12-11 00:00:00 +0800
+date: 2026-12-11
 author: "engineyk"
 header-img: "img/post-bg-map.jpg"
 header-mask: 0.65
