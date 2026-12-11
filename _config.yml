@@ -18,7 +18,6 @@ sidebar-avatar: /img/about-yk-gentle.png     # use absolute URL, seeing it's use
 RSS: false
 # weibo_username:     engineyk
 # zhihu_username:     engineyk
-github_username: enginekang
 # facebook_username:  baiying.qiu.7
 #jianshu_username:   e71990ada2fd
 #twitter_username:   engineyk
@@ -80,10 +79,6 @@ ga_track_id: 'UA-90855596-1'            # Format: UA-xxxxxx-xx
 ga_domain: auto
 
 
-
-# Featured Tags
-featured-tags: false                     # 是否使用首页标签
-featured-condition-size: 1              # 相同标签数量大于这个数，才会出现在首页
 
 
 # Progressive Web Apps

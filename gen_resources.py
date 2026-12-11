@@ -73,7 +73,7 @@ def grouped_posts(root: Path, topics: list):
 def generate_html(groups: dict, topics: list) -> str:
     lines = [
         "---", "layout: notebook", "section: resources", "title: 文章分类",
-        "description: 按技术问题选文章。每篇笔记归入一个主分类，也可以通过标签跨方向查找。",
+        "description: 从下面的技术方向选读，每个方向优先列出推荐文章。",
         "---", "", '<div class="index-layout">',
         '<nav class="topic-menu" aria-label="文章主分类"><h2>浏览方向</h2><ul>',
     ]

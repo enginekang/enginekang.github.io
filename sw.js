@@ -78,11 +78,9 @@ const getRedirectUrl = (req) => {
  */
 self.addEventListener('install', e => {
   e.waitUntil(
-    caches.open(PRECACHE).then(cache => {
-      return cache.add('offline.html')
-      .then(self.skipWaiting())
-      .catch(err => console.log(err))
-    })
+    caches.open(PRECACHE)
+      .then(cache => cache.add(new Request('offline.html', {cache: 'reload'})))
+      .then(() => self.skipWaiting())
   )
 });
 
@@ -101,10 +99,16 @@ const isBuildFile = request => {
 
 self.addEventListener('activate',  event => {
   console.log('service worker activated.')
-  // Previous deployments served build files as static assets.
+  // Old pages contain the previous footer and profile links.
   event.waitUntil(caches.open(RUNTIME).then(async cache => {
     const entries = await cache.keys();
-    await Promise.all(entries.filter(isBuildFile).map(request => cache.delete(request)));
+    const stale = entries.filter(request => {
+      const { origin, pathname } = new URL(request.url);
+      const sitePage = origin === self.location.origin &&
+        (pathname.endsWith(".html") || !endWithExtension(request));
+      return isBuildFile(request) || sitePage;
+    });
+    await Promise.all(stale.map(request => cache.delete(request)));
     return self.clients.claim();
   }));
 });
