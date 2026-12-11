@@ -1,5 +1,4 @@
-set curDir=%~dp0%
-cd /d %curDir%
-
-python gen_resources.py --input "%curDir%/_posts" --output "%curDir%/resources.html"
+@echo off
+cd /d "%~dp0" || exit /b 1
+python -X utf8 gen_resources.py || exit /b 1
 pause

@@ -93,9 +93,20 @@ self.addEventListener('install', e => {
  *
  *  waitUntil(): activating ====> activated
  */
+const isBuildFile = request => {
+  const url = new URL(request.url);
+  return url.origin === self.location.origin &&
+    /^\/[^/]+\.(?:ya?ml|bat|py|code-workspace)$/i.test(url.pathname);
+};
+
 self.addEventListener('activate',  event => {
   console.log('service worker activated.')
-  event.waitUntil(self.clients.claim());
+  // Previous deployments served build files as static assets.
+  event.waitUntil(caches.open(RUNTIME).then(async cache => {
+    const entries = await cache.keys();
+    await Promise.all(entries.filter(isBuildFile).map(request => cache.delete(request)));
+    return self.clients.claim();
+  }));
 });
 
 
@@ -106,9 +117,7 @@ self.addEventListener('activate',  event => {
  *  void respondWith(Promise<Response> r);
  */
 self.addEventListener('fetch', event => {
-  // logs for debugging
-  console.log(`fetch ${event.request.url}`)
-  //console.log(` - type: ${event.request.type}; destination: ${event.request.destination}`)
+  if (isBuildFile(event.request)) return;
   //console.log(` - mode: ${event.request.mode}, accept: ${event.request.headers.get('accept')}`)
 
   // Skip some of cross-origin requests, like those for Google Analytics.

@@ -1,4 +1,4 @@
-Jekyll::Hooks.register :site, :post_write do |site|
+Jekyll::Hooks.register :site, :after_reset do |site|
   script    = File.join(site.source, "gen_resources.py")
   output    = File.expand_path(File.join(site.source, "resources.html"))
   posts_dir = File.join(site.source, "_posts")
@@ -30,16 +30,16 @@ Jekyll::Hooks.register :site, :post_write do |site|
   script_mtime = File.exist?(script) ? File.mtime(script) : Time.at(0)
 
   # 取所有来源中最新的修改时间
-  latest_source_mtime = [posts_mtime, dirs_mtime, root_dirs_mtime, script_mtime].max
+  topics_mtime = File.mtime(File.join(site.source, "_data", "topics.json"))
+  latest_source_mtime = [posts_mtime, dirs_mtime, root_dirs_mtime, script_mtime, topics_mtime].max
 
   output_mtime = File.exist?(output) ? File.mtime(output) : Time.at(0)
 
   # 只有源文件有变动时才重新生成
   if latest_source_mtime > output_mtime
     puts "[Hook] Source changed (latest: #{latest_source_mtime}), regenerating resources.html..."
-    success = system("python #{script}")
-    unless success
-      Jekyll.logger.error "[Hook]", "gen_resources.py failed with exit code #{$?.exitstatus}"
+    unless system("python", "-X", "utf8", script, "--input", posts_dir, "--output", output)
+      raise Jekyll::Errors::FatalException, "Failed to generate resources.html"
     end
   else
     puts "[Hook] resources.html is up to date, skipping."

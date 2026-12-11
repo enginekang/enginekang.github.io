@@ -1,0 +1,56 @@
+[
+  {
+    "id": "rendering",
+    "title": "实时渲染",
+    "summary": "跟踪一帧从剔除、光照到后处理的绘制顺序，比较地形、植被和角色材质的实现。",
+    "lead": "_posts/渲染/RenderPipeline/2022-08-11-URP.md",
+    "lead_title": "URP 的绘制顺序",
+    "paths": [
+      "渲染/",
+      "Unreal/渲染/",
+      "Unreal/开放世界/",
+      "Unreal/多线程渲染/"
+    ]
+  },
+  {
+    "id": "performance",
+    "title": "性能优化",
+    "summary": "从帧耗时、带宽和内存占用找到瓶颈，再看一次改动究竟省下了什么。",
+    "lead": "_posts/渲染/优化/2026-04-13-GPU带宽.md",
+    "lead_title": "一帧消耗的 GPU 带宽",
+    "paths": [
+      "渲染/优化/",
+      "Unreal/Engine/"
+    ],
+    "posts": [
+      "基础/2021-04-07-算法耗时分析.md",
+      "渲染/光影/2026-04-15-半透Overdraw.md"
+    ]
+  },
+  {
+    "id": "assets",
+    "title": "资产管理",
+    "summary": "从资源包的依赖关系追到运行时的加载、持有和释放，判断一个包为什么卸不掉。",
+    "lead": "_posts/文件资源/2026-03-25-资源包循环引用.md",
+    "lead_title": "排查资源包循环引用",
+    "paths": [
+      "文件资源/"
+    ]
+  },
+  {
+    "id": "ai",
+    "title": "AI 工程化",
+    "summary": "把引擎状态和调试工具接给 Agent，让一次游戏操作留下可以复核的测试结果。",
+    "lead": "_posts/AI工程化/2026-12-11-agent-engine-validation.md",
+    "lead_title": "让 Agent 验证一次游戏操作",
+    "paths": [
+      "AI工程化/"
+    ]
+  },
+  {
+    "id": "foundations",
+    "title": "引擎与编程基础",
+    "summary": "引擎分层、语言运行时、Gameplay 框架与网络同步。",
+    "default": true
+  }
+]

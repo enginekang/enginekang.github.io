@@ -3,7 +3,7 @@ layout:     post
 title:      MobileLumen
 date:       2026-05-05
 author:     engineyk
-header-img: img/post-bg-algorithm.jpg
+header-img: img/post-bg-pipeline.jpg
 catalog: true
 tags:
     - 渲染

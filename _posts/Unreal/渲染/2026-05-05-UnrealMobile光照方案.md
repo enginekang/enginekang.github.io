@@ -3,7 +3,7 @@ layout:     post
 title:      UnrealMobile光照方案
 date:       2026-05-05
 author:     engineyk
-header-img: img/post-bg-algorithm.jpg
+header-img: img/post-bg-pipeline.jpg
 catalog: true
 tags:
     - 渲染
@@ -403,7 +403,7 @@ r.SSGI.HalfRes=1          ; 半分辨率，省 50% 开销
 
 ### 3.3 旗舰机选配：Lumen (Desktop Renderer)
 
-仅在**旗舰机 + Desktop Renderer + Vulkan SM5** 路径下可用。完整方案与坑点见 [Mobile Lumen 独立笔记](/2026/05/05/MobileLumen.html)，核心要点：
+仅在**旗舰机 + Desktop Renderer + Vulkan SM5** 路径下可用。完整方案与坑点见 [Mobile Lumen 独立笔记]({% link _posts/Unreal/渲染/2026-05-05-LumenMobile.md %})，核心要点：
 
 - ✅ 0-200m 用 Lumen Scene（Card + Mesh SDF + Radiosity）
 - ✅ 200-800m 用 `Lumen Scene View Distance` 推远
@@ -460,6 +460,8 @@ sg.GlobalIlluminationQuality=0
 | **Virtual Shadow Maps (VSM)**        | ❌              | ❌                           | ✅ (旗舰)         | 全距离         |
 | **Point Light Shadow**               | ✅              | ✅                           | ✅                | 局部           |
 | **RT Shadow**                        | ❌              | ❌                           | ❌                | —              |
+
+<a id="csm-settings"></a>
 
 ### 4.2 近处阴影（0-150m）：**CSM + Per-Object Inset**
 
@@ -601,6 +603,8 @@ SkeletalMesh → Rendering:
 - 对 **Indirect Light (Skylight)** 产生柔软的接触阴影
 - **单位体积内 ~1-2 capsule/角色**，开销极低（< 0.1ms/角色）
 - **与 CSM 无冲突**，互补使用
+
+<a id="modulated-shadow"></a>
 
 ### 4.5 Modulated Shadow（低端机兜底）
 
@@ -1013,10 +1017,10 @@ r.DepthOfFieldQuality=0        ; 移动端不建议开
 
 ## 9. 延伸阅读
 
-- [Mobile Lumen 专题笔记（本站）](/2026/05/05/MobileLumen.html)
-- [CSM 阴影调参详解（本站）](/2025/04/09/CSM阴影边缘颜色调节.html)
-- [Mobile 半透明材质接收阴影（本站）](/2025/04/09/Mobile半透明材质接收阴影.html)
-- [TBR 与 TBDR 架构（本站 engine_skill）](/2026/04/14/TBR与TBDR架构.html)
+- [Mobile Lumen 专题笔记（本站）]({% link _posts/Unreal/渲染/2026-05-05-LumenMobile.md %})
+- [CSM 阴影设置（本文 4.2）](#csm-settings)
+- [半透明物体接收调制阴影（本文 4.5）](#modulated-shadow)
+- [TBR 与 TBDR 架构（本站 engine_skill）]({% link _posts/渲染/优化/2026-04-14-TBR与TBDR架构.md %})
 - UE 官方：[移动端渲染功能 (UE5.6)](https://dev.epicgames.com/documentation/zh-cn/unreal-engine/rendering-features-for-mobile-games-in-unreal-engine)
 - UE 官方：[移动延迟着色模式 (UE5.6)](https://dev.epicgames.com/documentation/zh-cn/unreal-engine/using-the-mobile-deferred-shading-mode-in-unreal-engine)
 - UE 官方：[移动端 Lumen (UE5.6)](https://dev.epicgames.com/documentation/zh-cn/unreal-engine/using-lumen-global-illumination-on-mobile-in-unreal-engine)

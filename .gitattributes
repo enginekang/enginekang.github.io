@@ -1,1 +1,2 @@
-/img/about-yk-gentle.png filter=lfs diff=lfs merge=lfs -text
+/img/about-yk-gentle.png binary
+resources.html -text whitespace=cr-at-eol

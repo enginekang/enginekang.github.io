@@ -1,42 +1,43 @@
 ---
-layout: page
-description: "Thinking will not overcome fear but action will."
+layout: notebook
+section: home
+description: 我做移动端渲染和体素地形。这里记录一帧为什么变慢，一个资源包为什么卸不掉，以及怎样用 Agent 在游戏里复测改动。
 ---
 
-{% for post in paginator.posts %}
-<div class="post-preview">
-    <a href="{{ post.url | prepend: site.baseurl }}">
-        <h2 class="post-title">
-            {{ post.title }}
-        </h2>
-        {% if post.subtitle %}
-        <h3 class="post-subtitle">
-            {{ post.subtitle }}
-        </h3>
-        {% endif %}
-        <div class="post-content-preview">
-            {{ post.content | strip_html | truncate:200 }}
-        </div>
-    </a>
-    <p class="post-meta">
-        Posted by {% if post.author %}{{ post.author }}{% else %}{{ site.title }}{% endif %} on {{ post.date | date: "%B %-d, %Y" }}
-    </p>
-</div>
-<hr>
-{% endfor %}
-
-<!-- Pager -->
-{% if paginator.total_pages > 1 %}
-<ul class="pager">
-    {% if paginator.previous_page %}
-    <li class="previous">
-        <a href="{{ paginator.previous_page_path | prepend: site.baseurl | replace: '//', '/' }}">&larr; Newer Posts</a>
-    </li>
-    {% endif %}
-    {% if paginator.next_page %}
-    <li class="next">
-        <a href="{{ paginator.next_page_path | prepend: site.baseurl | replace: '//', '/' }}">Older Posts &rarr;</a>
-    </li>
-    {% endif %}
-</ul>
+{% if paginator.page == 1 or paginator.page == nil %}
+<section class="home-focus" aria-labelledby="focus-heading">
+    <h2 id="focus-heading">从四个技术方向开始</h2>
+    <div class="focus-grid">
+        {% for topic in site.data.topics %}{% unless topic.default %}
+        {% assign featured = site.posts | where: 'path', topic.lead | first %}
+        <article class="focus-item">
+            <span class="topic-number" aria-hidden="true">0{{ forloop.index }}</span>
+            <h3><a href="{{ '/resources/' | relative_url }}#{{ topic.id }}">{{ topic.title }}</a></h3>
+            <p>{{ topic.summary }}</p>
+            {% if featured %}<a class="reading-link" href="{{ featured.url | relative_url }}">{{ topic.lead_title }} <span aria-hidden="true">→</span></a>{% endif %}
+        </article>
+        {% endunless %}{% endfor %}
+    </div>
+</section>
 {% endif %}
+
+<section class="latest-section" aria-labelledby="latest-heading">
+    <div class="section-heading">
+        <h2 id="latest-heading">近期文章</h2>
+        <a href="{{ '/resources/' | relative_url }}">全部分类 <span aria-hidden="true">→</span></a>
+    </div>
+    {% if paginator %}{% assign entries = paginator.posts %}{% else %}{% assign entries = site.posts | slice: 0, 10 %}{% endif %}
+    <ul class="recent-posts">
+    {% for post in entries %}
+        <li><time datetime="{{ post.date | date: '%Y-%m-%d' }}">{{ post.date | date: '%Y.%m.%d' }}</time>
+            <a href="{{ post.url | relative_url }}">{{ post.title | escape }}</a></li>
+    {% endfor %}
+    </ul>
+    {% if paginator.total_pages > 1 %}
+    <nav class="journal-pager" aria-label="文章分页">
+        {% if paginator.previous_page %}<a href="{{ paginator.previous_page_path | relative_url }}">← 上一页</a>{% endif %}
+        <span>第 {{ paginator.page }} 页 / 共 {{ paginator.total_pages }} 页</span>
+        {% if paginator.next_page %}<a href="{{ paginator.next_page_path | relative_url }}">下一页 →</a>{% endif %}
+    </nav>
+    {% endif %}
+</section>

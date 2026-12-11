@@ -1,32 +1,24 @@
 # Site settings
-title: 康的博客
-SEOTitle: 康的博客 | yk Blog
+title: 姚康的引擎笔记
+SEOTitle: 姚康的引擎笔记 · 实时渲染与游戏引擎
 header-img: img/post-bg-desk.jpg
 email: engineyk@163.com
-description: "Every failure is leading towards success."
-keyword: "yk Blog"
-url: "http://engineyk.github.io"          # your host, for absolute URL
+description: "姚康的游戏引擎开发笔记，涵盖实时渲染、性能优化、资产管理与 AI 工程化。"
+keyword: "姚康, 游戏引擎, 实时渲染, 性能优化, 资产管理, AI 工程化"
+url: "https://enginekang.github.io"          # your host, for absolute URL
 baseurl: ""      # for example, '/blog' if your blog hosted on 'host/blog'
 
 # Sidebar settings
 sidebar: true                           # whether or not using Sidebar.
-sidebar-about-description: "Goals determine what you going to be!"
+sidebar-about-description: "姚康，游戏引擎开发。主攻实时渲染，关注性能、资产管理与 AI 工程化。"
 sidebar-avatar: /img/about-yk-gentle.png     # use absolute URL, seeing it's used in both `/` and `/about/`
 
-
-# 构建前执行
-before_build:
-  - python W:/git/engineyk.github.io/gen_resources.py
-
-# 构建后执行  
-after_build:
-  - python W:/git/engineyk.github.io/gen_resources.py 
 
 # SNS settings
 RSS: false
 # weibo_username:     engineyk
 # zhihu_username:     engineyk
-# github_username:    engineyk
+github_username: enginekang
 # facebook_username:  baiying.qiu.7
 #jianshu_username:   e71990ada2fd
 #twitter_username:   engineyk
@@ -37,13 +29,31 @@ RSS: false
 # from 2016, 'pygments' is unsupported on GitHub Pages. Use 'rouge' for highlighting instead.
 permalink: pretty
 paginate: 10
-exclude: ["less","node_modules","Gruntfile.js","package.json","README.md"]
+exclude:
+  - less
+  - node_modules
+  - vendor
+  - Gemfile
+  - Gemfile.lock
+  - Gruntfile.js
+  - package.json
+  - README.md
+  - codecov.yml
+  - gen_resources.py
+  - gen_resources.bat
+  - genCommit.bat
+  - enginekang.github.io.code-workspace
+  - yk.code-workspace
+  - "*.code-workspace"
+  - "*.bat"
+  - "*.py"
+  - mermaid-test.html
 anchorjs: true                          # if you want to customize anchor. check out line:181 of `post.html`
 
 
 # Gems
 # from PR#40, to support local preview for Jekyll 3.0
-gems: [jekyll-paginate]
+plugins: [jekyll-paginate]
 
 
 # Markdown settings
@@ -61,26 +71,13 @@ kramdown:
 # Disqus（https://disqus.com/）
 # disqus_username: engineyk
 
-# Gitalk
-# gitalk:
-#   enable: false    #是否开启Gitalk评论
-#   clientID: f2c84e7629bb1446c1a4                            #生成的clientID
-#   clientSecret: ca6d6139d1e1b8c43f8b2e19492ddcac8b322d0d    #生成的clientSecret
-#   repo: engineyk.github.io    #仓库名称
-#   owner: engineyk    #github用户名
-#   admin: engineyk
-#   distractionFreeMode: true #是否启用类似FB的阴影遮罩
-
-
-# 统计
-
 # Analytics settings
 # Baidu Analytics
 ba_track_id: b50bf2b12b5338a1845e33832976fd68
 
 # Google Analytics
 ga_track_id: 'UA-90855596-1'            # Format: UA-xxxxxx-xx
-ga_domain: engineyk.top                 # 默认的是 auto, 这里我是自定义了的域名，你如果没有自己的域名，需要改成auto
+ga_domain: auto
 
 
 

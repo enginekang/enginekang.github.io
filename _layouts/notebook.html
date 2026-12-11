@@ -1,0 +1,38 @@
+---
+layout: default
+---
+<div class="notebook">
+    <header class="intro-header journal-hero{% if page.section == 'home' %} home-hero{% endif %}">
+        <div class="container journal-wrap hero-grid">
+            <div class="hero-copy">
+                {% if page.section == 'home' and paginator.page > 1 %}
+                <p class="hero-kicker">技术笔记 <span>/</span> 按发表日期浏览</p>
+                <h1>文章归档</h1>
+                <p class="hero-intro">第 {{ paginator.page }} 页，共 {{ paginator.total_pages }} 页。也可以<a href="{{ '/resources/' | relative_url }}">按技术方向浏览</a>。</p>
+                {% elsif page.section == 'home' %}
+                <p class="hero-kicker">姚康 <span>/</span> 游戏引擎开发</p>
+                <h1>实时渲染与游戏引擎</h1>
+                <p class="hero-intro">{{ page.description }}</p>
+                <a class="hero-link" href="{{ '/resources/' | relative_url }}">按技术方向找文章 <span aria-hidden="true">↗</span></a>
+                {% elsif page.section == 'about' %}
+                <p class="hero-kicker">关于作者</p>
+                <h1>我是姚康</h1>
+                <p class="hero-intro">{{ page.description }}</p>
+                {% else %}
+                <p class="hero-kicker">技术笔记 <span>/</span> 共 {{ site.posts.size }} 篇</p>
+                <h1>{{ page.title }}</h1>
+                <p class="hero-intro">{{ page.description }}</p>
+                {% endif %}
+            </div>
+            {% if page.section == 'home' %}{% unless paginator.page > 1 %}
+            <a class="terrain-feature" href="{% link _posts/渲染/GPUDriven/2026-04-09-GPU-Terrain.md %}">
+                <img src="{{ '/img/terrain-mesh.svg' | relative_url }}" width="384" height="164" alt="">
+                <span><span>GPU 地形 · 三角网格示意</span><b>读实现 <span aria-hidden="true">↗</span></b></span>
+            </a>
+            {% endunless %}{% elsif page.section == 'about' %}
+            <img class="author-portrait" src="{{ site.sidebar-avatar | relative_url }}" width="112" height="112" alt="姚康的博客头像">
+            {% endif %}
+        </div>
+    </header>
+    <main class="journal-wrap journal-body">{{ content }}</main>
+</div>

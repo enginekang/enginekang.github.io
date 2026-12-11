@@ -4,7 +4,7 @@ title: "GPU Terrain"
 subtitle: "流程 · 生命周期 · 优化 · 兼容性适配"
 date: 2026-04-09
 author: "engineyk"
-header-img: "img/post-bg-unity.jpg"
+header-img: "img/post-bg-map.jpg"
 tags:
   - Unity
   - Terrain

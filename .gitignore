@@ -36,4 +36,7 @@ _site
 Gemfile.lock
 
 _posts/*.html
-
+.jekyll-cache/
+.env
+.env.*
+codecov.yml

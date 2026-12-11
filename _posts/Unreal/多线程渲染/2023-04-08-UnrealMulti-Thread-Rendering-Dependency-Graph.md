@@ -453,7 +453,7 @@ RDG Pass模块涉及了屏障、资源转换、RDGPass等概念：
 - RDG Pass 和渲染 Pass 并非一一对应关系，有可能多个 RDG Pass 合并成一个渲染 Pass（详见后面章节）
 - RDG Pass 最复杂的部分在于多线程处理、资源状态转换以及依赖处理
 
-[RDG Pass](<../../code/RDG/RDG Pass.md>)
+[RDG Pass](<{% link code/RDG/RDG Pass.md %}>)
 
 ---
 
@@ -1143,7 +1143,7 @@ The rendering dependency graph is fundamentally a DAG: RDG 是一个有向无环
 6. 查找并建立分叉（Fork）和合并（Join）Pass 节点
 7. 合并所有具有相同渲染目标的连续光栅化 Pass
 
-[Compile 源码](../../code/RDG/Compile.cpp)
+[Compile 源码]({% link code/RDG/Compile.cpp %})
 
 
 # 三. Implementation 实现对比
