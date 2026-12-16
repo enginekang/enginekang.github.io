@@ -8,7 +8,7 @@ author:     engineyk
 header-img: img/post-bg-ocenwar.jpg
 catalog: true
 tags:
-  - "Gameplay 与网络"
+  - "Gameplay 与技能"
   - "Unreal"
   - "GAS"
   - "技能系统"
@@ -709,16 +709,17 @@ GameplayCue (Hit VFX, Damage Number...)
   │                                    │
   │◀─── Confirm / Reject ─────────────│
   │                                    │
-  │ If Confirmed: Keep predicted state │
-  │ If Rejected:  Rollback             │
+  │ If accepted: wait for replication  │
+  │ If rejected: undo keyed effects    │
 </code></pre></div></div>
 
-<p>关键点：</p>
-<ul>
-  <li><strong>PredictionKey</strong>：客户端生成的唯一标识，用于匹配预测和服务器确认</li>
-  <li><strong>Scoped Prediction Window</strong>：在此窗口内创建的效果都会被预测</li>
-  <li><strong>Rollback</strong>：服务器拒绝时，客户端自动回滚预测的状态</li>
-</ul>
+<ol>
+  <li><strong>预测键</strong>把这次本地激活和服务器的响应对应起来。客户端可以先显示起手动作，服务器仍会检查技能条件。</li>
+  <li><strong>预测窗口</strong>限定哪些操作可以关联到当前预测键。可预测的属性修改和部分 GameplayCue 可以先执行，周期结算和主动移除 GameplayEffect 不会因此自动获得预测能力。</li>
+  <li><strong>拒绝与确认</strong>有不同的结束条件。拒绝时撤销这次预测关联的效果。接受激活后，还要等权威状态复制追上来，避免属性重复计算。自定义的动画和对象需要各自处理取消或衔接。</li>
+</ol>
+
+<p>可对照 Epic 的 <a href="https://dev.epicgames.com/documentation/en-us/unreal-engine/API/Plugins/GameplayAbilities/FPredictionKey">FPredictionKey 说明</a> 和<a href="/2026/12/12/gas-architecture/#七网络预测与权威确认">一次技能释放的预测与确认</a>。</p>
 
 <hr />
 

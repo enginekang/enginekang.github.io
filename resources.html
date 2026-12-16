@@ -9,8 +9,10 @@ title: 首页
 <li><a href="#rendering">渲染原理与管线 <span class="index-count">12 篇</span></a></li>
 <li><a href="#graphics">光照与画面效果 <span class="index-count">9 篇</span></a></li>
 <li><a href="#open-world">地形与植被 <span class="index-count">7 篇</span></a></li>
+<li><a href="#voxel-terrain">体素地形 <span class="index-count">2 篇</span></a></li>
 <li><a href="#performance">GPU 架构与性能 <span class="index-count">5 篇</span></a></li>
-<li><a href="#gameplay">Gameplay 与网络 <span class="index-count">7 篇</span></a></li>
+<li><a href="#gameplay">Gameplay 与技能 <span class="index-count">5 篇</span></a></li>
+<li><a href="#networking">网络同步与预测 <span class="index-count">3 篇</span></a></li>
 <li><a href="#assets">资源与文件系统 <span class="index-count">6 篇</span></a></li>
 <li><a href="#foundations">引擎与编程基础 <span class="index-count">7 篇</span></a></li>
 <li><a href="#ai">AI 工程化 <span class="index-count">1 篇</span></a></li>
@@ -62,6 +64,14 @@ title: 首页
 <li><a href="{% link _posts/OpenWorld/Terrain/2023-03-04-SnapToLowerLODGrid.html %}">地形 SnapToLowerLODGrid</a></li>
 </ul>
 </section>
+<section id="voxel-terrain" class="topic-section" aria-labelledby="voxel-terrain-heading">
+<h2 id="voxel-terrain-heading">体素地形 <span class="index-count">2 篇</span></h2>
+<p>挖掉一格方块，隔壁区块为什么也要重建网格？两层楼共用一份缓冲后，怎样分别剔除和绘制？</p>
+<ul class="index-list">
+<li><span class="read-first">推荐先读</span><a href="{% link _posts/OpenWorld/Voxel/2026-12-16-Block-World-Architecture.html %}">方块大世界的整体架构</a><small>在两个区块的交界处开一扇窗，追踪加载、编辑、渲染、碰撞、联机与存档</small></li>
+<li><a href="{% link _posts/OpenWorld/Voxel/2026-12-16-Terrain-Mesh-Batching.html %}">方块地形合批与局部重建</a><small>用两层楼的顶点、索引和挂件，拆解共享缓冲、分层剔除与局部更新</small></li>
+</ul>
+</section>
 <section id="performance" class="topic-section" aria-labelledby="performance-heading">
 <h2 id="performance-heading">GPU 架构与性能 <span class="index-count">5 篇</span></h2>
 <p>从分块渲染和显存带宽分析半透明物体的重复绘制，再看 PSO 缓存与预热如何减少首次绘制时的卡顿。</p>
@@ -74,16 +84,23 @@ title: 首页
 </ul>
 </section>
 <section id="gameplay" class="topic-section" aria-labelledby="gameplay-heading">
-<h2 id="gameplay-heading">Gameplay 与网络 <span class="index-count">7 篇</span></h2>
-<p>从角色、控制器和游戏规则的分工开始，跟踪一次技能释放，看看客户端如何预测、服务器如何校验和同步结果。</p>
+<h2 id="gameplay-heading">Gameplay 与技能 <span class="index-count">5 篇</span></h2>
+<p>从角色和控制器的分工，追到技能的授予、激活、属性变化与打断。</p>
 <ul class="index-list">
 <li><span class="read-first">推荐先读</span><a href="{% link _posts/Gameplay/Framework/2023-04-09-GamePlay.html %}">Unreal Gameplay 框架中的职责分工</a><small>职责分离的设计，将游戏规则、玩家控制、角色表现、状态同步等模块解耦。</small></li>
 <li><a href="{% link _posts/Gameplay/AbilitySystem/2026-12-12-GAS-Architecture.html %}">GAS 技能系统架构详解</a><small>从 Lua 技能组件到 C++ 原生运行时，追踪一次释放、打断与网络预测</small></li>
-<li><a href="{% link _posts/Gameplay/Network/2026-04-13-Unreal-Network-Replication.html %}">Unreal网络同步</a><small>架构原理、属性同步、RPC、预测回滚、移动同步、Replication Graph</small></li>
-<li><a href="{% link _posts/Gameplay/Network/2025-04-09-DedicatedServer.html %}">Dedicated Server</a><small>一个无渲染、无音频、无输入的纯逻辑服务端进程，基于 C/S 架构运行。</small></li>
 <li><a href="{% link _posts/Gameplay/AbilitySystem/2023-04-09-GameplayAbilitySystem.html %}">Gameplay Ability System</a><small>技能、属性、状态效果和交互逻辑</small></li>
 <li><a href="{% link _posts/Gameplay/AbilitySystem/2023-04-09-GameplayAttribute.html %}">Gameplay Attribute</a><small>表示角色可量化属性的数据结构。它是技能系统与角色状态之间的桥梁。</small></li>
 <li><a href="{% link _posts/Gameplay/Framework/2023-04-09-AActor.html %}">AActor</a><small>Unreal Engine AActor 结构文档</small></li>
+</ul>
+</section>
+<section id="networking" class="topic-section" aria-labelledby="networking-heading">
+<h2 id="networking-heading">网络同步与预测 <span class="index-count">3 篇</span></h2>
+<p>玩家按下方向键，角色先动了。服务器如何确认这次移动？两端出现偏差时，哪些输入和碰撞需要重算？</p>
+<ul class="index-list">
+<li><span class="read-first">推荐先读</span><a href="{% link _posts/Networking/Prediction/2026-12-16-Prediction-Rollback-and-Replay.html %}">网络预测、回滚与重放</a><small>客户端已到第 106 帧，服务器才发来第 102 帧的纠正，哪些事要重算？</small></li>
+<li><a href="{% link _posts/Networking/Replication/2026-04-13-Unreal-Network-Replication.html %}">Unreal 网络同步</a><small>从 Actor 的所有权、属性复制与 RPC，追到角色移动和 Replication Graph</small></li>
+<li><a href="{% link _posts/Networking/Server/2025-04-09-DedicatedServer.html %}">Unreal 专用服务器（Dedicated Server）</a><small>从进程启动、地图加载和玩家接入，到每帧模拟、复制与性能排查</small></li>
 </ul>
 </section>
 <section id="assets" class="topic-section" aria-labelledby="assets-heading">
