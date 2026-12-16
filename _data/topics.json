@@ -41,12 +41,22 @@
   },
   {
     "id": "gameplay",
-    "title": "Gameplay 与网络",
-    "summary": "从角色、控制器和游戏规则的分工开始，跟踪一次技能释放，看看客户端如何预测、服务器如何校验和同步结果。",
+    "title": "Gameplay 与技能",
+    "summary": "从角色和控制器的分工，追到技能的授予、激活、属性变化与打断。",
     "lead": "_posts/Gameplay/Framework/2023-04-09-GamePlay.html",
     "lead_title": "Unreal Gameplay 框架中的职责分工",
     "paths": [
       "Gameplay/"
+    ]
+  },
+  {
+    "id": "networking",
+    "title": "网络同步与预测",
+    "summary": "玩家按下方向键，角色先动了。服务器如何确认这次移动？两端出现偏差时，哪些输入和碰撞需要重算？",
+    "lead": "_posts/Networking/Prediction/2026-12-16-Prediction-Rollback-and-Replay.html",
+    "lead_title": "网络预测、回滚与重放",
+    "paths": [
+      "Networking/"
     ]
   },
   {
