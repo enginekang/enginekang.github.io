@@ -30,6 +30,16 @@
     ]
   },
   {
+    "id": "voxel-terrain",
+    "title": "体素地形",
+    "summary": "挖掉一格方块，隔壁区块为什么也要重建网格？两层楼共用一份缓冲后，怎样分别剔除和绘制？",
+    "lead": "_posts/OpenWorld/Voxel/2026-12-16-Block-World-Architecture.html",
+    "lead_title": "方块大世界的整体架构",
+    "paths": [
+      "OpenWorld/Voxel/"
+    ]
+  },
+  {
     "id": "performance",
     "title": "GPU 架构与性能",
     "summary": "从分块渲染和显存带宽分析半透明物体的重复绘制，再看 PSO 缓存与预热如何减少首次绘制时的卡顿。",
