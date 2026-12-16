@@ -1,0 +1,4 @@
+/img/about-yk-gentle.png binary
+resources.html -text whitespace=cr-at-eol
+# Preserve literal whitespace in code samples emitted by Kramdown.
+/_posts/**/*.html text eol=lf linguist-generated=true whitespace=-trailing-space

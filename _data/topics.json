@@ -1,0 +1,83 @@
+[
+  {
+    "id": "rendering",
+    "title": "渲染原理与管线",
+    "summary": "从一帧画面的绘制顺序入手，看 Unity 和 Unreal 怎样组织渲染任务、提交绘制命令，最终把三角形画成像素。",
+    "lead": "_posts/Rendering/Pipeline/2022-08-11-URP.html",
+    "lead_title": "URP 的绘制顺序",
+    "paths": [
+      "Rendering/"
+    ]
+  },
+  {
+    "id": "graphics",
+    "title": "光照与画面效果",
+    "summary": "从材质如何反射光线讲起，比较角色着色、场景光照和阴影的做法，再看粒子与抗锯齿对画面的影响。",
+    "lead": "_posts/Graphics/Material/2022-03-04-PBR.html",
+    "lead_title": "PBR 材质如何反射光线",
+    "paths": [
+      "Graphics/"
+    ]
+  },
+  {
+    "id": "open-world",
+    "title": "地形与植被",
+    "summary": "地形分块后怎样消除远近接缝？草木成千上万时，GPU 又怎样筛出这一帧需要绘制的实例？",
+    "lead": "_posts/OpenWorld/Terrain/2023-03-04-Terrain-Rendering.html",
+    "lead_title": "地形的分块加载与接缝处理",
+    "paths": [
+      "OpenWorld/"
+    ]
+  },
+  {
+    "id": "performance",
+    "title": "GPU 架构与性能",
+    "summary": "从分块渲染和显存带宽分析半透明物体的重复绘制，再看 PSO 缓存与预热如何减少首次绘制时的卡顿。",
+    "lead": "_posts/Performance/GPU/2026-04-13-GPU-Bandwidth.html",
+    "lead_title": "一帧消耗的 GPU 带宽",
+    "paths": [
+      "Performance/"
+    ]
+  },
+  {
+    "id": "gameplay",
+    "title": "Gameplay 与网络",
+    "summary": "从角色、控制器和游戏规则的分工开始，跟踪一次技能释放，看看客户端如何预测、服务器如何校验和同步结果。",
+    "lead": "_posts/Gameplay/Framework/2023-04-09-GamePlay.html",
+    "lead_title": "Unreal Gameplay 框架中的职责分工",
+    "paths": [
+      "Gameplay/"
+    ]
+  },
+  {
+    "id": "assets",
+    "title": "资源与文件系统",
+    "summary": "从磁盘上的文件结构追到引擎里的资源包，比较 Unity 和 Unreal 如何读取文件、管理依赖和释放资源。",
+    "lead": "_posts/Resources/Management/2026-03-25-Package-Circular-Dependencies.html",
+    "lead_title": "排查资源包循环引用",
+    "paths": [
+      "Resources/"
+    ]
+  },
+  {
+    "id": "foundations",
+    "title": "引擎与编程基础",
+    "summary": "从 xEngine 的模块分工看引擎如何运转，按需查阅算法复杂度、C++ 编译、C# 与 Lua 运行机制、任务调度和锁。",
+    "lead": "_posts/Programming/Architecture/2026-05-07-xEngine.html",
+    "lead_title": "xEngine 的架构与模块分工",
+    "default": true,
+    "paths": [
+      "Programming/"
+    ]
+  },
+  {
+    "id": "ai",
+    "title": "AI 工程化",
+    "summary": "把引擎状态和调试工具接给 Agent，让一次游戏操作留下可以复核的测试结果。",
+    "lead": "_posts/AI/Testing/2026-12-11-agent-engine-validation.html",
+    "lead_title": "让 Agent 验证一次游戏操作",
+    "paths": [
+      "AI/"
+    ]
+  }
+]

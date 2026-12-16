@@ -1,0 +1,122 @@
+---
+layout: notebook
+permalink: /
+title: 首页
+---
+
+<div class="index-layout">
+<nav class="topic-menu" aria-label="文章主分类"><h2>浏览方向 <span class="index-count">共 {{ site.posts.size }} 篇</span></h2><ul>
+<li><a href="#rendering">渲染原理与管线 <span class="index-count">12 篇</span></a></li>
+<li><a href="#graphics">光照与画面效果 <span class="index-count">9 篇</span></a></li>
+<li><a href="#open-world">地形与植被 <span class="index-count">7 篇</span></a></li>
+<li><a href="#performance">GPU 架构与性能 <span class="index-count">5 篇</span></a></li>
+<li><a href="#gameplay">Gameplay 与网络 <span class="index-count">7 篇</span></a></li>
+<li><a href="#assets">资源与文件系统 <span class="index-count">6 篇</span></a></li>
+<li><a href="#foundations">引擎与编程基础 <span class="index-count">7 篇</span></a></li>
+<li><a href="#ai">AI 工程化 <span class="index-count">1 篇</span></a></li>
+</ul></nav>
+<div class="topic-groups">
+<section id="rendering" class="topic-section" aria-labelledby="rendering-heading">
+<h2 id="rendering-heading">渲染原理与管线 <span class="index-count">12 篇</span></h2>
+<p>从一帧画面的绘制顺序入手，看 Unity 和 Unreal 怎样组织渲染任务、提交绘制命令，最终把三角形画成像素。</p>
+<ul class="index-list">
+<li><span class="read-first">推荐先读</span><a href="{% link _posts/Rendering/Pipeline/2022-08-11-URP.html %}">URP 的绘制顺序</a><small>原理、调用流程、Pass、Batcher、CBuffer、优化方案</small></li>
+<li><a href="{% link _posts/Rendering/Geometry/2026-05-05-Nanite.html %}">Nanite</a></li>
+<li><a href="{% link _posts/Rendering/Pipeline/2026-05-05-UnrealPipelineCustom.html %}">UnrealPipelineCustom</a></li>
+<li><a href="{% link _posts/Rendering/Geometry/2026-05-04-Software-Rasterization.html %}">软光栅化器</a></li>
+<li><a href="{% link _posts/Rendering/Pipeline/2026-04-14-GBuffer-and-MRT.html %}">GBuffer和MRT</a></li>
+<li><a href="{% link _posts/Rendering/Pipeline/2025-04-27-Unreal-Custom-Render-Pass.html %}">unreal管线增加Pass</a></li>
+<li><a href="{% link _posts/Rendering/Fundamentals/2025-04-21-Mipmap-Selection.html %}">Mipmap如何确定是哪级</a></li>
+<li><a href="{% link _posts/Rendering/MultiThread/2023-04-09-UnrealMulti-UML.html %}">Unreal Multi Thread Renderer UML</a><small>UML：延迟渲染、RDG、资源管理</small></li>
+<li><a href="{% link _posts/Rendering/MultiThread/2023-04-08-UnrealMulti-Thread-Rendering-Dependency-Graph.html %}">Unreal Multi Thread Renderer RDG</a><small>Rendering Dependency Graph</small></li>
+<li><a href="{% link _posts/Rendering/MultiThread/2023-04-02-UnrealMulti-Thread-Renderer.html %}">Unreal Multi Thread Renderer</a><small>UE multil thread rendering architecture and pipeline</small></li>
+<li><a href="{% link _posts/Rendering/Pipeline/2022-08-11-BatchRendererGroup.html %}">BatchRendererGroup</a><small>BatchRendererGroup vs GPU Indirect Rendering</small></li>
+<li><a href="{% link _posts/Rendering/Fundamentals/2022-03-04-RenderPipeline.html %}">Render Pipeline</a><small>渲染管线、应用阶段、几何阶段、光栅化、逐像素阶段</small></li>
+</ul>
+</section>
+<section id="graphics" class="topic-section" aria-labelledby="graphics-heading">
+<h2 id="graphics-heading">光照与画面效果 <span class="index-count">9 篇</span></h2>
+<p>从材质如何反射光线讲起，比较角色着色、场景光照和阴影的做法，再看粒子与抗锯齿对画面的影响。</p>
+<ul class="index-list">
+<li><span class="read-first">推荐先读</span><a href="{% link _posts/Graphics/Material/2022-03-04-PBR.html %}">PBR 材质如何反射光线</a><small>物理渲染的概念、各种BxDF</small></li>
+<li><a href="{% link _posts/Graphics/Lighting/2026-05-05-Lumen.html %}">Lumen</a></li>
+<li><a href="{% link _posts/Graphics/Lighting/2026-05-05-LumenMobile.html %}">MobileLumen</a></li>
+<li><a href="{% link _posts/Graphics/Lighting/2026-05-05-Unreal-Mobile-Lighting.html %}">UnrealMobile光照方案</a></li>
+<li><a href="{% link _posts/Graphics/PostProcessing/2026-04-09-Anti-Aliasing.html %}">Anti Aliasing</a><small>AA</small></li>
+<li><a href="{% link _posts/Graphics/VFX/2026-04-09-GPU-Particle-System.html %}">GPU Particle System</a><small>基于 Compute Shader 的 GPU 粒子系统分析</small></li>
+<li><a href="{% link _posts/Graphics/Lighting/2025-04-21-Projection-and-Decals.html %}">投影</a></li>
+<li><a href="{% link _posts/Graphics/Character/2023-03-04-Character-PBR.html %}">角色PBR渲染</a><small>基础知识、头发、皮肤、眼睛、描边、毛发、整体优化、平台适配</small></li>
+<li><a href="{% link _posts/Graphics/Character/2023-03-04-Character-Showcase.html %}">角色效果</a><small>基础知识、头发、皮肤、眼睛、描边、毛发、整体优化、平台适配</small></li>
+</ul>
+</section>
+<section id="open-world" class="topic-section" aria-labelledby="open-world-heading">
+<h2 id="open-world-heading">地形与植被 <span class="index-count">7 篇</span></h2>
+<p>地形分块后怎样消除远近接缝？草木成千上万时，GPU 又怎样筛出这一帧需要绘制的实例？</p>
+<ul class="index-list">
+<li><span class="read-first">推荐先读</span><a href="{% link _posts/OpenWorld/Terrain/2023-03-04-Terrain-Rendering.html %}">地形的分块加载与接缝处理</a><small>Houdini生成地形、Unity导入地形数据、分块加载、地形细分、地形缝合、贴图的加载管理、VRT</small></li>
+<li><a href="{% link _posts/OpenWorld/Vegetation/2026-12-11-GPU-Driven-Code-Reading.html %}">GPU-driven 植被渲染：从源码追到间接绘制</a><small>Unity 2020.3 源码阅读：CPU 批次、可见列表与 HiZ</small></li>
+<li><a href="{% link _posts/OpenWorld/Terrain/2026-04-14-UnrealTerrain.html %}">UnrealTerrain</a><small>Landscape 架构、LOD、Virtual Texture、World Partition、性能优化</small></li>
+<li><a href="{% link _posts/OpenWorld/Vegetation/2026-04-13-Vegetation-Rendering.html %}">植被渲染技术</a><small>GPU Instancing、LOD、风场动画、交互弯曲、裁剪优化、移动端适配</small></li>
+<li><a href="{% link _posts/OpenWorld/Terrain/2026-04-09-GPU-Terrain.html %}">GPU Terrain</a><small>流程 · 生命周期 · 优化 · 兼容性适配</small></li>
+<li><a href="{% link _posts/OpenWorld/Vegetation/2023-08-10-Grass-Showcase.html %}">草效果</a></li>
+<li><a href="{% link _posts/OpenWorld/Terrain/2023-03-04-SnapToLowerLODGrid.html %}">地形 SnapToLowerLODGrid</a></li>
+</ul>
+</section>
+<section id="performance" class="topic-section" aria-labelledby="performance-heading">
+<h2 id="performance-heading">GPU 架构与性能 <span class="index-count">5 篇</span></h2>
+<p>从分块渲染和显存带宽分析半透明物体的重复绘制，再看 PSO 缓存与预热如何减少首次绘制时的卡顿。</p>
+<ul class="index-list">
+<li><span class="read-first">推荐先读</span><a href="{% link _posts/Performance/GPU/2026-04-13-GPU-Bandwidth.html %}">一帧消耗的 GPU 带宽</a><small>基础概念、GPU 内存层级、带宽优化、平台带宽预算参考</small></li>
+<li><a href="{% link _posts/Performance/GPU/2026-04-15-Transparent-Overdraw.html %}">半透Overdraw</a></li>
+<li><a href="{% link _posts/Performance/GPU/2026-04-14-TBR-and-TBDR.html %}">TBR与TBDR架构</a><small>IMR/TBR/TBDR 原理对比、Tile 工作流、带宽优化、厂商实现与引擎适配</small></li>
+<li><a href="{% link _posts/Performance/Shader/2025-04-09-PSO-Cache.html %}">PSOCache机制和使用与优化</a><small>Pipeline State Object 缓存的收集、编译与运行时优化</small></li>
+<li><a href="{% link _posts/Performance/Shader/2025-04-09-PSO.html %}">PSO</a></li>
+</ul>
+</section>
+<section id="gameplay" class="topic-section" aria-labelledby="gameplay-heading">
+<h2 id="gameplay-heading">Gameplay 与网络 <span class="index-count">7 篇</span></h2>
+<p>从角色、控制器和游戏规则的分工开始，跟踪一次技能释放，看看客户端如何预测、服务器如何校验和同步结果。</p>
+<ul class="index-list">
+<li><span class="read-first">推荐先读</span><a href="{% link _posts/Gameplay/Framework/2023-04-09-GamePlay.html %}">Unreal Gameplay 框架中的职责分工</a><small>职责分离的设计，将游戏规则、玩家控制、角色表现、状态同步等模块解耦。</small></li>
+<li><a href="{% link _posts/Gameplay/AbilitySystem/2026-12-12-GAS-Architecture.html %}">GAS 技能系统架构详解</a><small>从 Lua 技能组件到 C++ 原生运行时，追踪一次释放、打断与网络预测</small></li>
+<li><a href="{% link _posts/Gameplay/Network/2026-04-13-Unreal-Network-Replication.html %}">Unreal网络同步</a><small>架构原理、属性同步、RPC、预测回滚、移动同步、Replication Graph</small></li>
+<li><a href="{% link _posts/Gameplay/Network/2025-04-09-DedicatedServer.html %}">Dedicated Server</a><small>一个无渲染、无音频、无输入的纯逻辑服务端进程，基于 C/S 架构运行。</small></li>
+<li><a href="{% link _posts/Gameplay/AbilitySystem/2023-04-09-GameplayAbilitySystem.html %}">Gameplay Ability System</a><small>技能、属性、状态效果和交互逻辑</small></li>
+<li><a href="{% link _posts/Gameplay/AbilitySystem/2023-04-09-GameplayAttribute.html %}">Gameplay Attribute</a><small>表示角色可量化属性的数据结构。它是技能系统与角色状态之间的桥梁。</small></li>
+<li><a href="{% link _posts/Gameplay/Framework/2023-04-09-AActor.html %}">AActor</a><small>Unreal Engine AActor 结构文档</small></li>
+</ul>
+</section>
+<section id="assets" class="topic-section" aria-labelledby="assets-heading">
+<h2 id="assets-heading">资源与文件系统 <span class="index-count">6 篇</span></h2>
+<p>从磁盘上的文件结构追到引擎里的资源包，比较 Unity 和 Unreal 如何读取文件、管理依赖和释放资源。</p>
+<ul class="index-list">
+<li><span class="read-first">推荐先读</span><a href="{% link _posts/Resources/Management/2026-03-25-Package-Circular-Dependencies.html %}">排查资源包循环引用</a><small>资源包循环引用</small></li>
+<li><a href="{% link _posts/Resources/FileSystem/2026-04-19-Disk-Layout.html %}">磁盘结构</a></li>
+<li><a href="{% link _posts/Resources/FileSystem/2026-04-19-Unreal-File-System.html %}">UnrealEngine文件系统(UFS)</a></li>
+<li><a href="{% link _posts/Resources/Loading/2023-12-12-Asset-Bundle-Load.html %}">Unity Bundle 加载</a><small>Bundle的加载</small></li>
+<li><a href="{% link _posts/Resources/Management/2023-12-12-Unity-Addressables.html %}">Unity Addressable 资源管理</a><small>Unity</small></li>
+<li><a href="{% link _posts/Resources/Package/2023-04-05-Unreal-Pak-Format.html %}">Unreal Engine Pak</a><small>Unreal Pak文件格式</small></li>
+</ul>
+</section>
+<section id="foundations" class="topic-section" aria-labelledby="foundations-heading">
+<h2 id="foundations-heading">引擎与编程基础 <span class="index-count">7 篇</span></h2>
+<p>从 xEngine 的模块分工看引擎如何运转，按需查阅算法复杂度、C++ 编译、C# 与 Lua 运行机制、任务调度和锁。</p>
+<ul class="index-list">
+<li><span class="read-first">推荐先读</span><a href="{% link _posts/Programming/Architecture/2026-05-07-xEngine.html %}">xEngine 的架构与模块分工</a><small>xEngine</small></li>
+<li><a href="{% link _posts/Programming/Compiler/2025-04-21-Cpp-Compilation.html %}">编译原理</a></li>
+<li><a href="{% link _posts/Programming/Concurrency/2023-04-09-Task-Scheduling.html %}">多线程调度</a></li>
+<li><a href="{% link _posts/Programming/Concurrency/2023-04-09-UnrealMulti-Thread-Rendering-Lock.html %}">Unreal Multi Thread Renderer Lock</a><small>锁机制和协议、各种锁、死锁</small></li>
+<li><a href="{% link _posts/Programming/Languages/2021-04-13-CSharp.html %}">CSharp</a><small>值类型与引用类型、GC、委托事件、泛型、多线程、集合、LINQ、设计模式</small></li>
+<li><a href="{% link _posts/Programming/Languages/2021-04-13-Lua.html %}">Lua</a><small>数据类型、table、元表与元方法、闭包、协程、GC、C API、热更新、性能优化</small></li>
+<li><a href="{% link _posts/Programming/Algorithms/2021-04-07-Algorithm-Complexity.html %}">算法耗时分析</a></li>
+</ul>
+</section>
+<section id="ai" class="topic-section" aria-labelledby="ai-heading">
+<h2 id="ai-heading">AI 工程化 <span class="index-count">1 篇</span></h2>
+<p>把引擎状态和调试工具接给 Agent，让一次游戏操作留下可以复核的测试结果。</p>
+<ul class="index-list">
+<li><span class="read-first">推荐先读</span><a href="{% link _posts/AI/Testing/2026-12-11-agent-engine-validation.html %}">让 Agent 验证一次游戏操作</a><small>从 MCP 工具调用到可复现的接口测试</small></li>
+</ul>
+</section>
+</div>
+</div>
