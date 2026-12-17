@@ -17,6 +17,12 @@
 <img src="/img/apple-touch-icon.png" width="0" height="0" />
 <!-- Migrate from head to bottom, no longer block render and still work -->
 
+{% if jekyll.environment == "production" and site.cloudflare_web_analytics.token %}
+<!-- Cloudflare Web Analytics -->
+<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js"
+        data-cf-beacon='{{ site.cloudflare_web_analytics | jsonify }}'></script>
+<!-- End Cloudflare Web Analytics -->
+{% endif %}
 </body>
 
 </html>
