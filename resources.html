@@ -12,7 +12,7 @@ title: 首页
 <li><a href="#voxel-terrain">体素地形 <span class="index-count">2 篇</span></a></li>
 <li><a href="#performance">GPU 架构与性能 <span class="index-count">5 篇</span></a></li>
 <li><a href="#gameplay">Gameplay 与技能 <span class="index-count">5 篇</span></a></li>
-<li><a href="#networking">网络同步与预测 <span class="index-count">3 篇</span></a></li>
+<li><a href="#networking">网络同步与预测 <span class="index-count">4 篇</span></a></li>
 <li><a href="#assets">资源与文件系统 <span class="index-count">6 篇</span></a></li>
 <li><a href="#foundations">引擎与编程基础 <span class="index-count">7 篇</span></a></li>
 <li><a href="#ai">AI 工程化 <span class="index-count">1 篇</span></a></li>
@@ -96,10 +96,11 @@ title: 首页
 </ul>
 </section>
 <section id="networking" class="topic-section" aria-labelledby="networking-heading">
-<h2 id="networking-heading">网络同步与预测 <span class="index-count">3 篇</span></h2>
+<h2 id="networking-heading">网络同步与预测 <span class="index-count">4 篇</span></h2>
 <p>玩家按下方向键，角色先动了。服务器如何确认这次移动？两端出现偏差时，哪些输入和碰撞需要重算？</p>
 <ul class="index-list">
 <li><span class="read-first">推荐先读</span><a href="{% link _posts/Networking/Prediction/2026-12-16-Prediction-Rollback-and-Replay.html %}">网络预测、回滚与重放</a><small>客户端已到第 106 帧，服务器才发来第 102 帧的纠正，哪些事要重算？</small></li>
+<li><a href="{% link _posts/Networking/Architecture/2026-12-21-EngineInfra-Network-Architecture.html %}">EngineInfra 多人游戏网络架构</a><small>从拆掉一扇跨区块的门，看服务器裁定、状态复制与断线重连如何配合</small></li>
 <li><a href="{% link _posts/Networking/Replication/2026-04-13-Unreal-Network-Replication.html %}">Unreal 网络同步</a><small>从 Actor 的所有权、属性复制与 RPC，追到角色移动和 Replication Graph</small></li>
 <li><a href="{% link _posts/Networking/Server/2025-04-09-DedicatedServer.html %}">Unreal 专用服务器（Dedicated Server）</a><small>从进程启动、地图加载和玩家接入，到每帧模拟、复制与性能排查</small></li>
 </ul>
