@@ -6,7 +6,7 @@ title: 首页
 
 <div class="index-layout">
 <nav class="topic-menu" aria-label="文章主分类"><h2>浏览方向 <span class="index-count">共 {{ site.posts.size }} 篇</span></h2><ul>
-<li><a href="#rendering">渲染原理与管线 <span class="index-count">12 篇</span></a></li>
+<li><a href="#rendering">渲染原理与管线 <span class="index-count">13 篇</span></a></li>
 <li><a href="#graphics">光照与画面效果 <span class="index-count">9 篇</span></a></li>
 <li><a href="#open-world">地形与植被 <span class="index-count">7 篇</span></a></li>
 <li><a href="#voxel-terrain">体素地形 <span class="index-count">2 篇</span></a></li>
@@ -19,10 +19,11 @@ title: 首页
 </ul></nav>
 <div class="topic-groups">
 <section id="rendering" class="topic-section" aria-labelledby="rendering-heading">
-<h2 id="rendering-heading">渲染原理与管线 <span class="index-count">12 篇</span></h2>
+<h2 id="rendering-heading">渲染原理与管线 <span class="index-count">13 篇</span></h2>
 <p>从一帧画面的绘制顺序入手，看 Unity 和 Unreal 怎样组织渲染任务、提交绘制命令，最终把三角形画成像素。</p>
 <ul class="index-list">
 <li><span class="read-first">推荐先读</span><a href="{% link _posts/Rendering/Pipeline/2022-08-11-URP.html %}">URP 的绘制顺序</a><small>原理、调用流程、Pass、Batcher、CBuffer、优化方案</small></li>
+<li><a href="{% link _posts/Rendering/Pipeline/2026-12-21-RHI-Depth-Tiles.html %}">深度分块为什么会写进 D3D12 后端</a><small>用 33 × 17 个像素划清渲染 Pass、RHI 和图形后端的职责</small></li>
 <li><a href="{% link _posts/Rendering/Geometry/2026-05-05-Nanite.html %}">Nanite</a></li>
 <li><a href="{% link _posts/Rendering/Pipeline/2026-05-05-UnrealPipelineCustom.html %}">UnrealPipelineCustom</a></li>
 <li><a href="{% link _posts/Rendering/Geometry/2026-05-04-Software-Rasterization.html %}">软光栅化器</a></li>
