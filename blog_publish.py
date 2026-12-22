@@ -41,7 +41,7 @@ class Publisher:
 
     def _state(self):
         if self._git("branch", "--show-current") != "main":
-            raise RuntimeError("仅支持在 main 分支自动发布。")
+            raise RuntimeError("仅支持在 main 分支发布。")
         urls = self._git("remote", "get-url", "--push", "--all", "origin").splitlines()
         if len(urls) != 1:
             raise RuntimeError("origin 必须只有一个推送目标。")
@@ -85,7 +85,7 @@ class Publisher:
             raise RuntimeError("未找到可发布的 HTML 文章，已停止发布。")
         return paths, retired
 
-    def preview(self) -> str:
+    def preview(self, *, manual=False) -> str:
         self._approved = None
         state = self._state()
         paths, retired = self._changes()
@@ -93,8 +93,13 @@ class Publisher:
         behind, ahead = map(int, self._git("rev-list", "--left-right", "--count", f"{remote}...{head}").split())
         if behind:
             raise RuntimeError("本地分支落后于 origin/main，请先同步。")
+        if manual and not paths and not ahead:
+            return ""
         lines = [f"目标 origin/main，当前有 {len(paths)} 个待发布文件。"]
-        lines.extend(f"  {p}" for p in [p for p in paths if p not in retired][:4])
+        visible = [p for p in paths if p not in retired]
+        lines.extend(f"  {p}" for p in visible[:8])
+        if len(visible) > 8:
+            lines.append(f"  另有 {len(visible) - 8} 个文件。")
         if retired:
             lines.append(f"迁移会从当前版本删除 {len(retired)} 份旧 Markdown，历史版本仍保留。")
         if ahead:
@@ -110,12 +115,12 @@ class Publisher:
         self._approved = state
         return "\n".join(lines)
 
-    def publish(self, allowed: Callable[[], bool]) -> str:
+    def publish(self, allowed: Callable[[], bool], *, manual=False) -> str:
         def check():
             if self._approved is None or self._approved != self._state():
                 raise RuntimeError("Git 状态或推送目标已变化，请重新确认发布范围。")
             if not allowed():
-                raise RuntimeError("已取消自动发布。")
+                raise RuntimeError("已取消发布。")
 
         paths, _ = self._changes()
         check()
@@ -138,9 +143,9 @@ class Publisher:
             if parent != head or actual_tree != tree:
                 raise RuntimeError("提交期间文件发生变化，已停止推送。")
             self._approved = (commit, remote, url)
-        elif head == remote or self._git("log", "-1", "--format=%s") != self.message:
+        elif head == remote or (not manual and self._git("log", "-1", "--format=%s") != self.message):
             return self.unchanged
-        # Only retry an already committed auto-update after renewed approval.
+        # Only the explicit one-time action may push arbitrary approved commits on their own.
         check()
         commit = self._approved[0]
         self._approved = None

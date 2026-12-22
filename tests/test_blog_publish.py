@@ -91,6 +91,21 @@ class PublishTest(unittest.TestCase):
                 self.assert_blocked()
                 bad.unlink()
 
+    def test_manual_publish_can_push_reviewed_local_commits_without_new_articles(self):
+        self.publisher.preview(manual=True)
+        self.publisher.publish(lambda: True, manual=True)
+        self.assertEqual(self.publisher.preview(manual=True), "")
+        before = self.git("rev-parse", "main", remote=True)
+        self.git("commit", "--allow-empty", "-m", "reviewed site change")
+        head = self.git("rev-parse", "HEAD")
+        self.publisher.preview()
+        self.assertIn("跳过", self.publisher.publish(lambda: True))
+        self.assertEqual(self.git("rev-parse", "main", remote=True), before)
+        self.assertIn("reviewed site change", self.publisher.preview(manual=True))
+        self.publisher.publish(lambda: True, manual=True)
+        self.assertEqual(self.git("rev-parse", "main", remote=True), head)
+        self.assertEqual(self.git("show", "main:unrelated.txt", remote=True), "initial")
+
     def test_staged_work_and_changed_head_need_new_approval(self):
         self.publisher.preview()
         self.git("add", "unrelated.txt")

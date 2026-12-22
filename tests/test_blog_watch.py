@@ -86,3 +86,76 @@ class WatchTest(unittest.TestCase):
             self.poll(1)
         self.poll(20)
         self.publisher.publish.assert_not_called()
+
+    def test_publish_now_confirms_after_build_and_does_not_enable_auto(self):
+        def answer(kind, payload):
+            if kind == "confirm_once":
+                self.build.assert_called_once()
+                payload[1].put(True)
+
+        self.job.emit.side_effect = answer
+        self.publisher.publish.side_effect = None
+        with patch("blog_watch.Publisher", return_value=self.publisher):
+            self.job.publish_now.set()
+            self.poll(0)
+        self.publisher.preview.assert_called_once_with(manual=True)
+        self.publisher.publish.assert_called_once()
+        self.assertTrue(self.publisher.publish.call_args.kwargs["manual"])
+        self.assertIsNone(self.job.session)
+        self.post.write_text("new content")
+        self.poll(1)
+        self.poll(3)
+        self.poll(40)
+        self.publisher.publish.assert_called_once()
+
+    def test_publish_now_replaces_countdown_and_rechecks_files(self):
+        self.job.session = (self.publisher, 30)
+        self.poll(0)
+        self.assertIsNotNone(self.job.pending)
+
+        def answer(kind, payload):
+            if kind == "confirm_once":
+                self.post.write_text("changed during confirmation")
+                payload[1].put(True)
+
+        self.job.emit.side_effect = answer
+        with patch("blog_watch.Publisher", return_value=self.publisher):
+            self.job.publish_now.set()
+            self.poll(1)
+        self.assertIsNone(self.job.pending)
+        self.publisher.publish.assert_not_called()
+        self.assertIn("once_error", [call.args[0] for call in self.job.emit.call_args_list])
+
+    def test_publish_now_cancels_and_build_failure_does_not_publish(self):
+        def decline(kind, payload):
+            if kind == "confirm_once":
+                payload[1].put(False)
+
+        self.job.emit.side_effect = decline
+        with patch("blog_watch.Publisher", return_value=self.publisher):
+            self.job.publish_now.set()
+            self.poll(0)
+            self.build.side_effect = RuntimeError("failed")
+            self.job.publish_now.set()
+            self.poll(1)
+        self.publisher.preview.assert_called_once()
+        self.publisher.publish.assert_not_called()
+        self.assertFalse(self.job.publish_now.is_set())
+        self.assertIsNone(self.job.pending)
+
+    def test_publish_now_preserves_auto_mode_and_replaces_pending_job(self):
+        self.job.session = (self.publisher, 15)
+        self.poll(0)
+        self.job.emit.side_effect = lambda kind, data: data[1].put(True) if kind == "confirm_once" else None
+        with patch("blog_watch.Publisher") as cls:
+            self.job.publish_now.set()
+            self.poll(1)
+            self.poll(20)
+            cls.return_value.publish.assert_called_once()
+            self.publisher.publish.assert_not_called()
+            self.assertEqual(self.job.session, (cls.return_value, 15))
+            self.post.write_text("another update")
+            self.poll(21)
+            self.poll(23)
+            self.poll(39)
+            self.assertEqual(cls.return_value.publish.call_count, 2)

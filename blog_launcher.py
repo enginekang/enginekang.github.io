@@ -84,12 +84,16 @@ class Launcher:
         ttk.Button(actions, text="打开 GitHub 仓库",
                    command=lambda: webbrowser.open(REPO_URL)).pack(side="left", padx=(8, 0))
         ttk.Button(actions, text="打开原稿目录", command=self.open_source).pack(side="left", padx=(8, 0))
-        ttk.Button(actions, text="重新生成 HTML", command=self.monitor.request.set).pack(side="left", padx=8)
+        self.rebuild = ttk.Button(actions, text="重新生成 HTML", command=self.monitor.request.set)
+        self.rebuild.pack(side="left", padx=8)
         ttk.Label(actions, text=preview.url, foreground="#536779").pack(side="right")
         ttk.Separator(panel).grid(sticky="ew", pady=15)
 
         row = ttk.Frame(panel)
         row.grid(sticky="ew")
+        self.publishing_once = False
+        self.publish_button = ttk.Button(row, text="立即发布…", command=self.publish_now)
+        self.publish_button.pack(side="left", padx=(0, 16))
         self.enabled = tk.BooleanVar(value=False)
         self.toggle = ttk.Checkbutton(row, text="自动提交并推送到 origin/main",
                                       variable=self.enabled, command=self.toggle_publish)
@@ -99,7 +103,7 @@ class Launcher:
         self.delay.set(delay_setting())
         self.delay.pack(side="right", padx=6)
         ttk.Label(row, text="生成后").pack(side="right")
-        ttk.Label(panel, text="仅本次开启。再次保存会重新计时，取消勾选可停止待发布的任务。",
+        ttk.Label(panel, text="立即发布只执行一次。自动发布仅本次开启，保存后重新计时，取消勾选可停止倒计时。",
                   foreground="#536779").grid(sticky="w", pady=(6, 14))
         toolbar = ttk.Frame(panel)
         toolbar.grid(sticky="ew")
@@ -150,11 +154,34 @@ class Launcher:
             self.log.see("end")
         self.log.configure(state="disabled")
 
+    def lock_publish_controls(self, busy):
+        state = "disabled" if busy else "normal"
+        self.toggle.configure(state=state)
+        self.publish_button.configure(state=state)
+
     def lock_demo_publish(self, acquire):
         if acquire and (self.enabled.get() or self.toggle.instate(["disabled"])):
             return False
-        self.toggle.configure(state="disabled" if acquire else "normal")
+        self.lock_publish_controls(acquire)
         return True
+
+    def publish_now(self):
+        self.publishing_once = True
+        self.lock_publish_controls(True)
+        self.publish_button.configure(text="发布中…")
+        self.rebuild.configure(state="disabled")
+        self.record("正在生成文章并检查本次发布范围…")
+        self.monitor.publish_now.set()
+
+    def confirm_once(self, summary, reply):
+        note = ("\n本次操作已替代倒计时，后续保存仍会自动发布。" if self.enabled.get() else "")
+        prompt = (f"{summary}\n\n仅提交生成的文章 HTML、首页和旧原稿删除记录。{note}"
+                  "\n确认后立即推送到 origin/main，是否继续？")
+        confirmed = False
+        try:
+            confirmed = messagebox.askyesno("确认立即发布", prompt, default="no", parent=self.window)
+        finally:
+            reply.put(confirmed)
 
     def toggle_publish(self):
         if not self.enabled.get():
@@ -170,7 +197,7 @@ class Launcher:
         except ValueError:
             messagebox.showwarning("发布延迟", "请输入 5 到 3600 之间的整数秒数。", parent=self.window)
             return
-        self.toggle.configure(state="disabled")
+        self.lock_publish_controls(True)
         self.delay.configure(state="disabled")
         self.record("正在检查待发布文件和本地提交…")
         threading.Thread(target=self.preview_publish, args=(seconds,), daemon=True).start()
@@ -214,8 +241,20 @@ class Launcher:
                 self.demos.receive(*text)
             elif kind in ("Jekyll", "生成"):
                 self.record(text, kind)
+            elif kind == "confirm_once":
+                self.confirm_once(*text)
+            elif kind in ("once_done", "once_error"):
+                self.publishing_once = False
+                self.lock_publish_controls(False)
+                self.publish_button.configure(text="立即发布…")
+                self.rebuild.configure(state="normal")
+                if kind == "once_error":
+                    self.record(f"立即发布失败 · {text}", "错误")
+                    messagebox.showerror("立即发布失败", text, parent=self.window)
+                else:
+                    self.record(text)
             elif kind in ("preview", "preview_error"):
-                self.toggle.configure(state="normal")
+                self.lock_publish_controls(False)
                 self.delay.configure(state="normal")
                 if kind == "preview":
                     self.confirm_publish(*text)
@@ -246,6 +285,9 @@ class Launcher:
         self.refresh()
 
     def close(self):
+        if self.publishing_once:
+            messagebox.showinfo("立即发布", "正在处理本次发布，请稍后关闭。", parent=self.window)
+            return
         if self.demos.busy or self.demos.publishing:
             messagebox.showinfo("在线演示", "正在处理演示，请稍后关闭。", parent=self.window)
             return

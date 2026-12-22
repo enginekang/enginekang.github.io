@@ -1,6 +1,7 @@
 """Poll the external Markdown directory and serialize builds and publication."""
 
 import os
+import queue
 import re
 import subprocess
 import sys
@@ -8,6 +9,7 @@ import threading
 import time
 from pathlib import Path
 
+from blog_publish import Publisher
 from gen_resources import ROOT, DEFAULT_SOURCE
 
 
@@ -66,6 +68,7 @@ class Monitor:
         self.emit, self.source, self.root, self.build = emit, source, root, build
         self.stop = threading.Event()
         self.request = threading.Event()
+        self.publish_now = threading.Event()
         self.session = None
         self.previous = self.due = self.pending = self.problem = None
 
@@ -82,7 +85,61 @@ class Monitor:
         files[str(index)] = (stat.st_mtime_ns, stat.st_size)
         return files
 
+    def _current(self, files, outputs):
+        try:
+            return (not self.stop.is_set() and not self.request.is_set()
+                    and self.inputs() == files and self.outputs() == outputs)
+        except (OSError, RuntimeError):
+            # A missing file during Git staging must revoke approval and trigger rollback.
+            return False
+
+    def _publish_once(self):
+        # The same worker owns generation and Git, including any pending countdown.
+        self.pending = self.due = None
+        self.request.clear()
+        self.previous = files = self.inputs()
+        self.emit("status", "正在生成最新文章并检查发布范围…")
+        self.emit("log", f"HTML 生成完成 · {self.build()}")
+        outputs = self.outputs()
+        publisher = Publisher(self.root)
+        summary = publisher.preview(manual=True)
+        if not self._current(files, outputs):
+            raise RuntimeError("原稿或生成文件已变化，请重新点击立即发布。")
+        if not summary:
+            return "没有待发布的文章或本地提交。"
+
+        reply = queue.SimpleQueue()
+        self.emit("confirm_once", (summary, reply))
+        while not self.stop.is_set():
+            try:
+                confirmed = reply.get(timeout=0.25)
+                break
+            except queue.Empty:
+                continue
+        else:
+            return "已停止发布。"
+        if not confirmed:
+            return "已取消本次发布。"
+        if not self._current(files, outputs):
+            raise RuntimeError("确认期间文件已变化，请重新点击立即发布。")
+        self.emit("status", "正在发布到 origin/main…")
+        result = publisher.publish(lambda: self._current(files, outputs), manual=True)
+        # Keep an existing automatic session on the newly published HEAD.
+        if self.session is not None:
+            self.session = (publisher, self.session[1])
+        return result
+
     def poll(self):
+        if self.publish_now.is_set():
+            self.publish_now.clear()
+            try:
+                result = self._publish_once()
+            except Exception as error:
+                self.emit("once_error", str(error))
+            else:
+                self.emit("once_done", result)
+            self.emit("status", "正在监听 Markdown…")
+            return
         now = time.monotonic()
         files = self.inputs()
         if files != self.previous:
@@ -123,12 +180,7 @@ class Monitor:
         self.pending = None
 
         def allowed():
-            try:
-                return (not self.stop.is_set() and self.session is session
-                        and not self.request.is_set() and self.inputs() == files
-                        and self.outputs() == outputs)
-            except (OSError, RuntimeError):
-                return False
+            return self.session is session and not self.publish_now.is_set() and self._current(files, outputs)
 
         if not allowed():
             self.request.set()
