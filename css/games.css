@@ -1,6 +1,7 @@
 .games-wrap { width:min(1120px,calc(100% - 72px)); margin:0 auto; }
 .games-header { margin:0; padding:100px 0 36px; background:#152d38; color:white; }
-.games-header h1 { font-size:clamp(26px,3vw,36px); line-height:1.4; }
+.games-header h1 { margin:0; font-size:clamp(34px,4vw,48px); line-height:1.2; }
+.games-header p { margin:8px 0 0; color:#b8ded9; font-size:16px; letter-spacing:.08em; }
 .game-entry {
     display:flex; align-items:center; gap:clamp(24px,4vw,56px);
     padding:48px 0; color:#182f37; overflow-wrap:anywhere;

@@ -1,13 +1,16 @@
 ---
 layout: default
 permalink: /games/
-title: 在线演示
-description: 在浏览器中体验游戏引擎的交互场景。
+title: EngineInfra
+description: 在自研引擎实验室中，直接用浏览器运行 EngineInfra 游戏引擎的技术演示。
 no_latex: true
 ---
 <link rel="stylesheet" href="{{ '/css/games.css' | relative_url }}">
 <header class="intro-header games-header">
-    <h1 class="games-wrap">{{ page.title }}</h1>
+    <div class="games-wrap">
+        <h1>{{ page.title }}</h1>
+        <p>自研游戏引擎 · 技术演示</p>
+    </div>
 </header>
 <main class="games-wrap">
     {% assign demos = site.static_files | where: 'extname', '.html' | sort: 'name' -%}
@@ -25,7 +28,7 @@ no_latex: true
                 <h2>{{ game.title | default: name | escape }}</h2>
                 {% if game.description %}<p>{{ game.description | escape }}</p>{% endif %}
                 {% if original.controls %}<p class="game-controls">{{ original.controls | escape }}</p>{% endif %}
-                <span class="game-play"><span aria-hidden="true">▶</span> 开始试玩</span>
+                <span class="game-play"><span aria-hidden="true">▶</span> 运行演示</span>
             </div>
         </a>
     {% endfor %}

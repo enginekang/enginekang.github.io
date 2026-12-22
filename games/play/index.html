@@ -7,7 +7,7 @@ permalink: /games/play/
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#10242e">
-    <title>在线演示 · {{ site.title | escape }}</title>
+    <title>EngineInfra · 自研引擎实验室</title>
     <style>
         body {
             margin:0; height:100vh; height:100dvh; display:flex; flex-direction:column;
@@ -30,14 +30,14 @@ permalink: /games/play/
     </style>
 </head>
 <body>
-    <nav aria-label="试玩导航">
+    <nav aria-label="演示导航">
         <a id="gallery" href="{{ '/games/' | relative_url }}">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12H3m8-8-8 8 8 8"/></svg>
-            返回演示
+            返回实验室
         </a>
         <small hidden>点击游戏画面继续</small>
     </nav>
-    <p id="missing">未找到演示，请从演示列表重新选择。</p>
+    <p id="missing">未找到演示，请返回实验室重新选择。</p>
     {% comment %}Only load a published demo. Never use a query parameter as the iframe URL.{% endcomment %}
     {% assign demos = site.static_files | where: 'extname', '.html' -%}
     {% for file in demos -%}

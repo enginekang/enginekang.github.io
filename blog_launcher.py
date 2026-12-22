@@ -68,7 +68,7 @@ class Launcher:
         panel = ttk.Frame(self.tabs, padding=(22, 16))
         self.tabs.add(panel, text="  博客管理  ")
         self.demos = DemoTab(self.tabs, ROOT, preview, self.emit, self.lock_demo_publish)
-        self.tabs.add(self.demos, text="  在线演示  ")
+        self.tabs.add(self.demos, text=f"  {self.demos.label}  ")
         self.analytics = AnalyticsTab(self.tabs, self.emit)
         self.tabs.add(self.analytics, text="  访问统计  ")
         panel.columnconfigure(0, weight=1)
@@ -289,7 +289,7 @@ class Launcher:
             messagebox.showinfo("立即发布", "正在处理本次发布，请稍后关闭。", parent=self.window)
             return
         if self.demos.busy or self.demos.publishing:
-            messagebox.showinfo("在线演示", "正在处理演示，请稍后关闭。", parent=self.window)
+            messagebox.showinfo(self.demos.label, "正在处理演示，请稍后关闭。", parent=self.window)
             return
         self.monitor.session = None
         self.monitor.stop.set()

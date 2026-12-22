@@ -164,7 +164,7 @@ class DemoPublisher(Publisher):
     def __init__(self, root, demo):
         super().__init__(root)
         self.demo = demo
-        self.message = f"feat(games): 发布在线演示 {demo.slug}"
+        self.message = f"feat(games): 发布 EngineInfra 演示 {demo.slug}"
 
     def _changes(self):
         if self.demo.changes(self.root):

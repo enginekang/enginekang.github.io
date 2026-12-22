@@ -167,7 +167,7 @@ class AnalyticsTest(unittest.TestCase):
         app = Launcher(root, Preview(ROOT, []))
         tab = app.analytics
         self.assertEqual([app.tabs.tab(i, "text").strip() for i in app.tabs.tabs()],
-                         ["博客管理", "在线演示", "访问统计"])
+                         ["博客管理", "自研引擎实验室", "访问统计"])
         app.tabs.select(tab)
         tab.automatic.set(False)
         pages = {"/": stats.Article("首页", "站点"), "/a/": stats.Article("测试", "引擎", self.root / "a.md")}

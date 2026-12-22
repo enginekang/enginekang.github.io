@@ -16,6 +16,8 @@ FONT = "Microsoft YaHei UI"
 
 
 class DemoTab(ttk.Frame):
+    label = "自研引擎实验室"
+
     def __init__(self, parent, root, preview, emit, lock_publish):
         super().__init__(parent, padding=(22, 16))
         self.root, self.preview = root, preview
@@ -33,7 +35,7 @@ class DemoTab(ttk.Frame):
         self.choose.pack(side="left")
         self.filename = ttk.Label(bar, text="尚未选择文件", foreground=MUTED, width=45)
         self.filename.pack(side="left", padx=12, fill="x", expand=True)
-        ttk.Button(bar, text="打开本地演示列表",
+        ttk.Button(bar, text="打开本地实验室",
                    command=lambda: webbrowser.open(preview.url + "games/")).pack(side="right")
         ttk.Separator(self).grid(sticky="ew", pady=15)
 
@@ -100,7 +102,7 @@ class DemoTab(ttk.Frame):
     def show(self, text, error=False):
         self.status.set(text)
         self.note.configure(foreground="#b12e2c" if error else "#08766c")
-        self.emit("log", "在线演示 · " + text)
+        self.emit("log", f"{self.label} · {text}")
 
     def run(self, text, work, done):
         def task():
@@ -208,7 +210,7 @@ class DemoTab(ttk.Frame):
 
     def open_preview(self, url):
         webbrowser.open(url)
-        self.show("演示已保存到本地。点击列表中的「开始试玩」即可运行。")
+        self.show("演示已保存到本地。在 EngineInfra 页面点击「运行演示」即可查看。")
 
     def confirm(self, result):
         publisher, summary = result
