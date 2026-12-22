@@ -23,7 +23,7 @@ def snapshot(root: Path, extensions: tuple[str, ...]):
     for folder, dirs, names in os.walk(root, onerror=on_error):
         dirs[:] = [d for d in dirs if not d.startswith(".")]
         for name in names:
-            if name.startswith(".") or not name.lower().endswith(extensions):
+            if name.startswith(".") or name.lower() == "agents.md" or not name.lower().endswith(extensions):
                 continue
             path = Path(folder) / name
             stat = path.stat()

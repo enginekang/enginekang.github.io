@@ -72,6 +72,16 @@ class GenerateTest(unittest.TestCase):
         self.generate()
         self.assertEqual(self.snapshot(), before)
 
+    def test_ignore_agent_instructions_but_reject_misnamed_posts(self):
+        self.write(self.source / "AGENTS.md", "仓库说明")
+        self.write(self.first.parent / "agents.MD", "目录说明")
+        self.generate()
+        self.assertEqual(list(self.posts.rglob("*.html")), [self.posts / "渲染/2022-01-01-first.html"])
+        before = self.snapshot()
+        self.write(self.source / "missing-date.md", self.first.read_text(encoding="utf-8"))
+        self.generate(success=False)
+        self.assertEqual(self.snapshot(), before)
+
     def test_renamed_deleted_and_unpublished_posts_are_retired(self):
         old = self.source / "2022-01-02-old.md"
         hidden = self.source / "2022-01-03-hide.md"

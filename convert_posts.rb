@@ -57,6 +57,7 @@ site.read
 
 posts = Dir.glob("**/*", base: source).filter_map do |name|
   next unless name.match?(/\.(md|markdown)\z/i)
+  next if File.basename(name).casecmp?("AGENTS.md")
   abort "Invalid post filename: #{name}" unless Jekyll::Document::DATE_FILENAME_MATCHER.match?(name)
   doc = SourcePost.new(site, source, name).load_source
   doc if site.publisher.publish?(doc)

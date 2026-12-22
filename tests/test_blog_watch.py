@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from blog_watch import Monitor
+from blog_watch import Monitor, NoSources
 
 
 class WatchTest(unittest.TestCase):
@@ -43,6 +43,22 @@ class WatchTest(unittest.TestCase):
         self.poll(8)
         self.assertEqual(self.build.call_count, 3)
         self.assertIsNone(self.job.pending)
+
+    def test_agent_instructions_do_not_trigger_build_or_publish(self):
+        self.poll(0)
+        self.job.session = (self.publisher, 5)
+        (self.job.source / "AGENTS.md").write_text("local instructions")
+        section = self.job.source / "section"
+        section.mkdir()
+        (section / "agents.MD").write_text("section instructions")
+        self.poll(1)
+        self.poll(3)
+        self.poll(10)
+        self.build.assert_called_once()
+        self.publisher.publish.assert_not_called()
+        self.post.unlink()
+        with self.assertRaises(NoSources):
+            self.job.inputs()
 
     def test_new_save_restarts_publish_timer_and_unchecking_cancels(self):
         self.job.session = (self.publisher, 10)
