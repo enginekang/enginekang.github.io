@@ -1,0 +1,6 @@
+# 将独立 HTML 放入 games/ 即可自动收录。以下信息可选，键名与文件名一致。
+reused.html:
+  title: 山谷草甸
+  cover: /games/reused.jpg
+  description: 操控小机器人探索山谷，或按 F7 切换到自由浏览模式。
+  controls: WASD 移动 · Shift 奔跑 · 空格跳跃 · 右键环视

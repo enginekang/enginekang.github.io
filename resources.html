@@ -6,20 +6,20 @@ title: 首页
 
 <div class="index-layout">
 <nav class="topic-menu" aria-label="文章主分类"><h2>浏览方向 <span class="index-count">共 {{ site.posts.size }} 篇</span></h2><ul>
-<li><a href="#rendering">渲染原理与管线 <span class="index-count">13 篇</span></a></li>
-<li><a href="#graphics">光照与画面效果 <span class="index-count">9 篇</span></a></li>
-<li><a href="#open-world">地形与植被 <span class="index-count">7 篇</span></a></li>
-<li><a href="#voxel-terrain">体素地形 <span class="index-count">2 篇</span></a></li>
-<li><a href="#performance">GPU 架构与性能 <span class="index-count">5 篇</span></a></li>
-<li><a href="#gameplay">Gameplay 与技能 <span class="index-count">5 篇</span></a></li>
-<li><a href="#networking">网络同步与预测 <span class="index-count">4 篇</span></a></li>
-<li><a href="#assets">资源与文件系统 <span class="index-count">6 篇</span></a></li>
-<li><a href="#foundations">引擎与编程基础 <span class="index-count">7 篇</span></a></li>
-<li><a href="#ai">AI 工程化 <span class="index-count">1 篇</span></a></li>
+<li><a href="#rendering">Rendering Pipelines <span class="index-count">13 篇</span></a></li>
+<li><a href="#graphics">Lighting &amp; Effects <span class="index-count">9 篇</span></a></li>
+<li><a href="#open-world">Terrain &amp; Vegetation <span class="index-count">7 篇</span></a></li>
+<li><a href="#voxel-terrain">Voxel Terrain <span class="index-count">3 篇</span></a></li>
+<li><a href="#performance">GPU Architecture &amp; Performance <span class="index-count">5 篇</span></a></li>
+<li><a href="#gameplay">Gameplay &amp; Abilities <span class="index-count">5 篇</span></a></li>
+<li><a href="#networking">Networking &amp; Prediction <span class="index-count">4 篇</span></a></li>
+<li><a href="#assets">Assets &amp; File Systems <span class="index-count">6 篇</span></a></li>
+<li><a href="#foundations">Engine &amp; Programming Basics <span class="index-count">7 篇</span></a></li>
+<li><a href="#ai">AI Engineering <span class="index-count">1 篇</span></a></li>
 </ul></nav>
 <div class="topic-groups">
 <section id="rendering" class="topic-section" aria-labelledby="rendering-heading">
-<h2 id="rendering-heading">渲染原理与管线 <span class="index-count">13 篇</span></h2>
+<h2 id="rendering-heading">Rendering Pipelines <span class="index-count">13 篇</span></h2>
 <p>从一帧画面的绘制顺序入手，看 Unity 和 Unreal 怎样组织渲染任务、提交绘制命令，最终把三角形画成像素。</p>
 <ul class="index-list">
 <li><span class="read-first">推荐先读</span><a href="{% link _posts/Rendering/Pipeline/2022-08-11-URP.html %}">URP 的绘制顺序</a><small>原理、调用流程、Pass、Batcher、CBuffer、优化方案</small></li>
@@ -38,7 +38,7 @@ title: 首页
 </ul>
 </section>
 <section id="graphics" class="topic-section" aria-labelledby="graphics-heading">
-<h2 id="graphics-heading">光照与画面效果 <span class="index-count">9 篇</span></h2>
+<h2 id="graphics-heading">Lighting &amp; Effects <span class="index-count">9 篇</span></h2>
 <p>从材质如何反射光线讲起，比较角色着色、场景光照和阴影的做法，再看粒子与抗锯齿对画面的影响。</p>
 <ul class="index-list">
 <li><span class="read-first">推荐先读</span><a href="{% link _posts/Graphics/Material/2022-03-04-PBR.html %}">PBR 材质如何反射光线</a><small>物理渲染的概念、各种BxDF</small></li>
@@ -53,7 +53,7 @@ title: 首页
 </ul>
 </section>
 <section id="open-world" class="topic-section" aria-labelledby="open-world-heading">
-<h2 id="open-world-heading">地形与植被 <span class="index-count">7 篇</span></h2>
+<h2 id="open-world-heading">Terrain &amp; Vegetation <span class="index-count">7 篇</span></h2>
 <p>地形分块后怎样消除远近接缝？草木成千上万时，GPU 又怎样筛出这一帧需要绘制的实例？</p>
 <ul class="index-list">
 <li><span class="read-first">推荐先读</span><a href="{% link _posts/OpenWorld/Terrain/2023-03-04-Terrain-Rendering.html %}">地形的分块加载与接缝处理</a><small>Houdini生成地形、Unity导入地形数据、分块加载、地形细分、地形缝合、贴图的加载管理、VRT</small></li>
@@ -66,15 +66,16 @@ title: 首页
 </ul>
 </section>
 <section id="voxel-terrain" class="topic-section" aria-labelledby="voxel-terrain-heading">
-<h2 id="voxel-terrain-heading">体素地形 <span class="index-count">2 篇</span></h2>
+<h2 id="voxel-terrain-heading">Voxel Terrain <span class="index-count">3 篇</span></h2>
 <p>挖掉一格方块，隔壁区块为什么也要重建网格？两层楼共用一份缓冲后，怎样分别剔除和绘制？</p>
 <ul class="index-list">
 <li><span class="read-first">推荐先读</span><a href="{% link _posts/OpenWorld/Voxel/2026-12-16-Block-World-Architecture.html %}">方块大世界的整体架构</a><small>在两个区块的交界处开一扇窗，追踪加载、编辑、渲染、碰撞、联机与存档</small></li>
+<li><a href="{% link _posts/OpenWorld/Voxel/2026-12-16-Procedural-Terrain-Generation.html %}">方块大世界的程序化地形生成</a><small>同一个种子，为什么山形和树木会变？从区块边界的一棵树追到群系、密度场和生态调度</small></li>
 <li><a href="{% link _posts/OpenWorld/Voxel/2026-12-16-Terrain-Mesh-Batching.html %}">方块地形合批与局部重建</a><small>用两层楼的顶点、索引和挂件，拆解共享缓冲、分层剔除与局部更新</small></li>
 </ul>
 </section>
 <section id="performance" class="topic-section" aria-labelledby="performance-heading">
-<h2 id="performance-heading">GPU 架构与性能 <span class="index-count">5 篇</span></h2>
+<h2 id="performance-heading">GPU Architecture &amp; Performance <span class="index-count">5 篇</span></h2>
 <p>从分块渲染和显存带宽分析半透明物体的重复绘制，再看 PSO 缓存与预热如何减少首次绘制时的卡顿。</p>
 <ul class="index-list">
 <li><span class="read-first">推荐先读</span><a href="{% link _posts/Performance/GPU/2026-04-13-GPU-Bandwidth.html %}">一帧消耗的 GPU 带宽</a><small>基础概念、GPU 内存层级、带宽优化、平台带宽预算参考</small></li>
@@ -85,7 +86,7 @@ title: 首页
 </ul>
 </section>
 <section id="gameplay" class="topic-section" aria-labelledby="gameplay-heading">
-<h2 id="gameplay-heading">Gameplay 与技能 <span class="index-count">5 篇</span></h2>
+<h2 id="gameplay-heading">Gameplay &amp; Abilities <span class="index-count">5 篇</span></h2>
 <p>从角色和控制器的分工，追到技能的授予、激活、属性变化与打断。</p>
 <ul class="index-list">
 <li><span class="read-first">推荐先读</span><a href="{% link _posts/Gameplay/Framework/2023-04-09-GamePlay.html %}">Unreal Gameplay 框架中的职责分工</a><small>职责分离的设计，将游戏规则、玩家控制、角色表现、状态同步等模块解耦。</small></li>
@@ -96,17 +97,17 @@ title: 首页
 </ul>
 </section>
 <section id="networking" class="topic-section" aria-labelledby="networking-heading">
-<h2 id="networking-heading">网络同步与预测 <span class="index-count">4 篇</span></h2>
+<h2 id="networking-heading">Networking &amp; Prediction <span class="index-count">4 篇</span></h2>
 <p>玩家按下方向键，角色先动了。服务器如何确认这次移动？两端出现偏差时，哪些输入和碰撞需要重算？</p>
 <ul class="index-list">
-<li><span class="read-first">推荐先读</span><a href="{% link _posts/Networking/Prediction/2026-12-16-Prediction-Rollback-and-Replay.html %}">网络预测、回滚与重放</a><small>客户端已到第 106 帧，服务器才发来第 102 帧的纠正，哪些事要重算？</small></li>
+<li><span class="read-first">推荐先读</span><a href="{% link _posts/Networking/Prediction/2026-12-16-Prediction-Rollback-and-Replay.html %}">网络预测、回滚与重放</a><small>从固定步历史缓冲、跨端帧对齐与多人联合碰撞，追到 Unreal 打包移动、延迟补偿与排障实践</small></li>
 <li><a href="{% link _posts/Networking/Architecture/2026-12-21-EngineInfra-Network-Architecture.html %}">EngineInfra 多人游戏网络架构</a><small>从拆掉一扇跨区块的门，看服务器裁定、状态复制与断线重连如何配合</small></li>
 <li><a href="{% link _posts/Networking/Replication/2026-04-13-Unreal-Network-Replication.html %}">Unreal 网络同步</a><small>从 Actor 的所有权、属性复制与 RPC，追到角色移动和 Replication Graph</small></li>
 <li><a href="{% link _posts/Networking/Server/2025-04-09-DedicatedServer.html %}">Unreal 专用服务器（Dedicated Server）</a><small>从进程启动、地图加载和玩家接入，到每帧模拟、复制与性能排查</small></li>
 </ul>
 </section>
 <section id="assets" class="topic-section" aria-labelledby="assets-heading">
-<h2 id="assets-heading">资源与文件系统 <span class="index-count">6 篇</span></h2>
+<h2 id="assets-heading">Assets &amp; File Systems <span class="index-count">6 篇</span></h2>
 <p>从磁盘上的文件结构追到引擎里的资源包，比较 Unity 和 Unreal 如何读取文件、管理依赖和释放资源。</p>
 <ul class="index-list">
 <li><span class="read-first">推荐先读</span><a href="{% link _posts/Resources/Management/2026-03-25-Package-Circular-Dependencies.html %}">排查资源包循环引用</a><small>资源包循环引用</small></li>
@@ -118,7 +119,7 @@ title: 首页
 </ul>
 </section>
 <section id="foundations" class="topic-section" aria-labelledby="foundations-heading">
-<h2 id="foundations-heading">引擎与编程基础 <span class="index-count">7 篇</span></h2>
+<h2 id="foundations-heading">Engine &amp; Programming Basics <span class="index-count">7 篇</span></h2>
 <p>从 xEngine 的模块分工看引擎如何运转，按需查阅算法复杂度、C++ 编译、C# 与 Lua 运行机制、任务调度和锁。</p>
 <ul class="index-list">
 <li><span class="read-first">推荐先读</span><a href="{% link _posts/Programming/Architecture/2026-05-07-xEngine.html %}">xEngine 的架构与模块分工</a><small>xEngine</small></li>
@@ -131,7 +132,7 @@ title: 首页
 </ul>
 </section>
 <section id="ai" class="topic-section" aria-labelledby="ai-heading">
-<h2 id="ai-heading">AI 工程化 <span class="index-count">1 篇</span></h2>
+<h2 id="ai-heading">AI Engineering <span class="index-count">1 篇</span></h2>
 <p>把引擎状态和调试工具接给 Agent，让一次游戏操作留下可以复核的测试结果。</p>
 <ul class="index-list">
 <li><span class="read-first">推荐先读</span><a href="{% link _posts/AI/Testing/2026-12-11-agent-engine-validation.html %}">让 Agent 验证一次游戏操作</a><small>从 MCP 工具调用到可复现的接口测试</small></li>

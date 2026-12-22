@@ -1,7 +1,7 @@
 [
   {
     "id": "rendering",
-    "title": "渲染原理与管线",
+    "title": "Rendering Pipelines",
     "summary": "从一帧画面的绘制顺序入手，看 Unity 和 Unreal 怎样组织渲染任务、提交绘制命令，最终把三角形画成像素。",
     "lead": "_posts/Rendering/Pipeline/2022-08-11-URP.html",
     "lead_title": "URP 的绘制顺序",
@@ -11,7 +11,7 @@
   },
   {
     "id": "graphics",
-    "title": "光照与画面效果",
+    "title": "Lighting & Effects",
     "summary": "从材质如何反射光线讲起，比较角色着色、场景光照和阴影的做法，再看粒子与抗锯齿对画面的影响。",
     "lead": "_posts/Graphics/Material/2022-03-04-PBR.html",
     "lead_title": "PBR 材质如何反射光线",
@@ -21,7 +21,7 @@
   },
   {
     "id": "open-world",
-    "title": "地形与植被",
+    "title": "Terrain & Vegetation",
     "summary": "地形分块后怎样消除远近接缝？草木成千上万时，GPU 又怎样筛出这一帧需要绘制的实例？",
     "lead": "_posts/OpenWorld/Terrain/2023-03-04-Terrain-Rendering.html",
     "lead_title": "地形的分块加载与接缝处理",
@@ -31,7 +31,7 @@
   },
   {
     "id": "voxel-terrain",
-    "title": "体素地形",
+    "title": "Voxel Terrain",
     "summary": "挖掉一格方块，隔壁区块为什么也要重建网格？两层楼共用一份缓冲后，怎样分别剔除和绘制？",
     "lead": "_posts/OpenWorld/Voxel/2026-12-16-Block-World-Architecture.html",
     "lead_title": "方块大世界的整体架构",
@@ -41,7 +41,7 @@
   },
   {
     "id": "performance",
-    "title": "GPU 架构与性能",
+    "title": "GPU Architecture & Performance",
     "summary": "从分块渲染和显存带宽分析半透明物体的重复绘制，再看 PSO 缓存与预热如何减少首次绘制时的卡顿。",
     "lead": "_posts/Performance/GPU/2026-04-13-GPU-Bandwidth.html",
     "lead_title": "一帧消耗的 GPU 带宽",
@@ -51,7 +51,7 @@
   },
   {
     "id": "gameplay",
-    "title": "Gameplay 与技能",
+    "title": "Gameplay & Abilities",
     "summary": "从角色和控制器的分工，追到技能的授予、激活、属性变化与打断。",
     "lead": "_posts/Gameplay/Framework/2023-04-09-GamePlay.html",
     "lead_title": "Unreal Gameplay 框架中的职责分工",
@@ -61,7 +61,7 @@
   },
   {
     "id": "networking",
-    "title": "网络同步与预测",
+    "title": "Networking & Prediction",
     "summary": "玩家按下方向键，角色先动了。服务器如何确认这次移动？两端出现偏差时，哪些输入和碰撞需要重算？",
     "lead": "_posts/Networking/Prediction/2026-12-16-Prediction-Rollback-and-Replay.html",
     "lead_title": "网络预测、回滚与重放",
@@ -71,7 +71,7 @@
   },
   {
     "id": "assets",
-    "title": "资源与文件系统",
+    "title": "Assets & File Systems",
     "summary": "从磁盘上的文件结构追到引擎里的资源包，比较 Unity 和 Unreal 如何读取文件、管理依赖和释放资源。",
     "lead": "_posts/Resources/Management/2026-03-25-Package-Circular-Dependencies.html",
     "lead_title": "排查资源包循环引用",
@@ -81,7 +81,7 @@
   },
   {
     "id": "foundations",
-    "title": "引擎与编程基础",
+    "title": "Engine & Programming Basics",
     "summary": "从 xEngine 的模块分工看引擎如何运转，按需查阅算法复杂度、C++ 编译、C# 与 Lua 运行机制、任务调度和锁。",
     "lead": "_posts/Programming/Architecture/2026-05-07-xEngine.html",
     "lead_title": "xEngine 的架构与模块分工",
@@ -92,7 +92,7 @@
   },
   {
     "id": "ai",
-    "title": "AI 工程化",
+    "title": "AI Engineering",
     "summary": "把引擎状态和调试工具接给 Agent，让一次游戏操作留下可以复核的测试结果。",
     "lead": "_posts/AI/Testing/2026-12-11-agent-engine-validation.html",
     "lead_title": "让 Agent 验证一次游戏操作",

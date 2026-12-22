@@ -43,7 +43,7 @@ layout: default
 </header>
 
 <!-- Post Content -->
-<article>
+<article{% if page.catalog %} class="post-with-catalog"{% endif %}>
     <div class="container">
         <div class="row">
 
@@ -89,19 +89,10 @@ layout: default
 
     <!-- Side Catalog Container -->
         {% if page.catalog %}
-            <div class="
-                col-lg-2 col-lg-offset-12
-                visible-lg-block
-                sidebar-container
-                catalog-container">
-                <div class="side-catalog">
-                    <hr class="hidden-sm hidden-xs">
-                    <h5>
-                        <a class="catalog-toggle" href="#">CATALOG</a>
-                    </h5>
-                    <ul class="catalog-body"></ul>
-                </div>
-            </div>
+            <nav class="side-catalog" aria-label="文章目录">
+                <button type="button" class="catalog-toggle" aria-expanded="true" aria-controls="catalog-body">CATALOG</button>
+                <ul class="catalog-body" id="catalog-body"></ul>
+            </nav>
         {% endif %}
 
     <!-- Sidebar Container -->

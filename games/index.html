@@ -1,0 +1,32 @@
+---
+layout: default
+permalink: /games/
+title: 在线演示
+description: 在浏览器中体验游戏引擎的交互场景。
+no_latex: true
+---
+<link rel="stylesheet" href="{{ '/css/games.css' | relative_url }}">
+<header class="intro-header games-header">
+    <h1 class="games-wrap">{{ page.title }}</h1>
+</header>
+<main class="games-wrap">
+    {% assign demos = site.static_files | where: 'extname', '.html' | sort: 'name' -%}
+    {% for file in demos -%}
+        {% assign demo_path = file.name | prepend: '/games/' -%}
+        {% unless file.path == demo_path %}{% continue %}{% endunless -%}
+        {% assign name = file.name | remove: '.html' -%}
+        {% assign original = site.data.games[file.name] -%}
+        {% assign game = site.data.demos[name] | default: original -%}
+        <a class="game-entry" id="demo-{{ name | escape }}" href="{{ file.name | url_encode | replace: '+', '%20' | prepend: '/games/' | relative_url | escape }}">
+            {% if game.cover %}
+            <img src="{{ game.cover | relative_url | escape }}" alt="" loading="lazy" width="1200" height="675">
+            {% endif %}
+            <div>
+                <h2>{{ game.title | default: name | escape }}</h2>
+                {% if game.description %}<p>{{ game.description | escape }}</p>{% endif %}
+                {% if original.controls %}<p class="game-controls">{{ original.controls | escape }}</p>{% endif %}
+                <span class="game-play"><span aria-hidden="true">▶</span> 开始试玩</span>
+            </div>
+        </a>
+    {% endfor %}
+</main>

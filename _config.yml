@@ -34,6 +34,7 @@ exclude:
   - Gruntfile.js
   - package.json
   - README.md
+  - AGENTS.md
   - codecov.yml
   - gen_resources.py
   - convert_posts.rb

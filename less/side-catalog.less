@@ -1,81 +1,162 @@
-// Directory Section
+// Equal outer columns keep the article centered, even with the catalog folded.
+.post-with-catalog {
+    overflow: visible;
 
-.catalog-container{
-    padding: 0px;
+    > .container {
+        width: 100%;
+    }
+    > .container > .row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) ~"min(62%, 960px)" minmax(0, 1fr);
+
+        // Bootstrap's clearfix would occupy grid cells.
+        &::before, &::after {
+            display: none;
+        }
+        > .post-container, > .sidebar-container {
+            grid-column: 2;
+            width: 100%;
+            min-width: 0;
+            margin: 0;
+            padding: 0;
+            overflow-wrap: anywhere;
+        }
+    }
 }
 
 .side-catalog {
-    &.fixed{
-        position: fixed;
-        top: -21px;
-    }
-    &.fold{
-        .catalog-toggle::before{
-            content: "+";
+    grid-area: 1 / 3;
+    display: flex;
+    flex-direction: column;
+    align-self: start;
+    position: sticky;
+    top: 80px;
+    min-width: 0;
+    max-width: 280px;
+    max-height: calc(100vh - 104px);
+    margin: 30px 16px 0 24px;
+    border-left: 1px solid #e1e6e9;
+
+    .catalog-toggle {
+        flex: none;
+        border: 0;
+        background: transparent;
+        color: #48545c;
+        text-align: left;
+        padding: 2px 16px 10px;
+        font-size: 13px;
+        font-weight: bold;
+        letter-spacing: 1px;
+
+        &::before {
+            content: "−";
+            margin-right: 8px;
         }
-        .catalog-body{
-            display: none;
+        &[aria-expanded="false"] {
+            &::before {
+                content: "+";
+            }
+            + .catalog-body {
+                display: none;
+            }
         }
     }
-    .catalog-toggle::before{
-        content: "−";
-        position: relative;
-        margin-right: 5px;
-        bottom: 1px;
-    }
-    display: block;
-    overflow: auto;
-    height: 100%;
-    padding-bottom: 40px;
-    width: 195px;
-    .catalog-body{
+    .catalog-body {
         position: relative;
         list-style: none;
-        height: auto;
-        overflow: hidden;
-        padding-left: 0px;
-        padding-right: 5px;
-        text-indent: 0;
-        li{
-            position: relative;
-            list-style: none;
-            a{
-                padding-left: 10px;
-                max-width: 180px;
-                display: inline-block;
-                vertical-align: middle;
-                height: 30px;
-                line-height: 30px;
-                overflow: hidden;
-                text-decoration: none;
-                white-space: nowrap;
-                text-overflow: ellipsis;
-            }
+        margin: 0;
+        padding: 0;
+        overflow-y: auto;
+        scrollbar-width: thin;
+        font-size: 13px;
+        line-height: 1.5;
+
+        a {
+            display: block;
+            border-left: 2px solid transparent;
+            padding: 5px 8px 5px 14px;
+            color: #56636c;
+            overflow-wrap: anywhere;
+            text-wrap: balance;
+            text-decoration: none;
         }
-        .h1_nav,.h2_nav,.h3_nav{
-            margin-left: 0;
-            font-size: 13px;
+        .h1_nav a, .h2_nav a {
             font-weight: bold;
         }
-        .h4_nav,.h5_nav,.h6_nav{
-            margin-left: 10px;
-            font-size: 12px;
-            a{
-                max-width: 170px;
-            }
+        .h3_nav a {
+            padding-left: 28px;
         }
-        .active{
-            a{
-                color: #0085a1!important;
-            }
-            border-radius: 4px;
-            background-color: #F5F5F5;
+        .h4_nav a, .h5_nav a, .h6_nav a {
+            padding-left: 42px;
+        }
+        .active a {
+            border-left-color: @brand-primary;
+            background: #eef8fa;
+            color: #006e84;
+        }
+    }
+    .catalog-toggle:hover, .catalog-body a:hover {
+        color: @brand-primary;
+    }
+}
+
+@media (max-width: 1199px) {
+    .side-catalog {
+        margin: 30px 8px 0 12px;
+
+        .catalog-body {
+            font-size: 12px;
+
+            a { padding: 5px 4px 5px 8px; }
+            .h3_nav a { padding-left: 16px; }
+            .h4_nav a, .h5_nav a, .h6_nav a { padding-left: 24px; }
         }
     }
 }
 
-@media (max-width: 1200px){
-    .side-catalog{
-        display: none;
+// On phones keep the same navigation in a horizontally scrollable row.
+@media (max-width: 767px) {
+    .post-with-catalog > .container > .row {
+        grid-template-columns: 15px minmax(0, 1fr) 15px;
+
+        > .post-container :is(h1, h2, h3, h4, h5, h6) {
+            scroll-margin-top: 56px;
+        }
+    }
+    .side-catalog {
+        grid-area: 1 / 1 / 2 / -1;
+        flex-direction: row;
+        top: 0;
+        z-index: 2;
+        margin: 0;
+        max-width: none;
+        max-height: none;
+        background: white;
+        border: 0;
+        border-bottom: 1px solid #e1e6e9;
+
+        .catalog-toggle {
+            font-size: 12px;
+            padding: 0 12px;
+            height: 44px;
+            border-right: 1px solid #e1e6e9;
+        }
+        .catalog-body {
+            display: flex;
+            overflow-x: auto;
+            overflow-y: hidden;
+            scrollbar-width: none;
+
+            li {
+                flex: none;
+            }
+            li a {
+                white-space: nowrap;
+                padding: 0 12px;
+                line-height: 44px;
+                font-size: 13px;
+                border: 0;
+            }
+        }
     }
 }

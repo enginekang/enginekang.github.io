@@ -12,6 +12,8 @@ from tkinter import messagebox, ttk
 from tkinter.scrolledtext import ScrolledText
 import webbrowser
 
+from blog_analytics_ui import AnalyticsTab
+from blog_games_ui import DemoTab
 from blog_preview import Preview
 from blog_publish import Publisher
 from blog_watch import Monitor, generate
@@ -61,8 +63,14 @@ class Launcher:
         self.service = tk.StringVar(value="正在启动预览")
         tk.Label(top, textvariable=self.service, fg="#bbede3", bg="#17364c").pack(side="right")
 
-        panel = ttk.Frame(window, padding=(22, 16))
-        panel.grid(sticky="nsew")
+        self.tabs = ttk.Notebook(window)
+        self.tabs.grid(row=1, column=0, sticky="nsew")
+        panel = ttk.Frame(self.tabs, padding=(22, 16))
+        self.tabs.add(panel, text="  博客管理  ")
+        self.demos = DemoTab(self.tabs, ROOT, preview, self.emit, self.lock_demo_publish)
+        self.tabs.add(self.demos, text="  在线演示  ")
+        self.analytics = AnalyticsTab(self.tabs, self.emit)
+        self.tabs.add(self.analytics, text="  访问统计  ")
         panel.columnconfigure(0, weight=1)
         panel.rowconfigure(7, weight=1)
         self.state = tk.StringVar(value="正在扫描 Markdown…")
@@ -142,6 +150,12 @@ class Launcher:
             self.log.see("end")
         self.log.configure(state="disabled")
 
+    def lock_demo_publish(self, acquire):
+        if acquire and (self.enabled.get() or self.toggle.instate(["disabled"])):
+            return False
+        self.toggle.configure(state="disabled" if acquire else "normal")
+        return True
+
     def toggle_publish(self):
         if not self.enabled.get():
             self.monitor.session = None
@@ -194,6 +208,10 @@ class Launcher:
                 break
             if kind == "status":
                 self.state.set(text)
+            elif kind == "analytics":
+                self.analytics.receive(*text)
+            elif kind == "demo":
+                self.demos.receive(*text)
             elif kind in ("Jekyll", "生成"):
                 self.record(text, kind)
             elif kind in ("preview", "preview_error"):
@@ -222,10 +240,15 @@ class Launcher:
             self.record(f"预览启动失败 · {error}", "错误")
         self.record("监听已启动，保存 Markdown 后会自动生成 HTML。自动发布默认关闭。")
         self.worker.start()
+        if self.analytics.site:
+            self.analytics.request()
         self.check_preview()
         self.refresh()
 
     def close(self):
+        if self.demos.busy or self.demos.publishing:
+            messagebox.showinfo("在线演示", "正在处理演示，请稍后关闭。", parent=self.window)
+            return
         self.monitor.session = None
         self.monitor.stop.set()
         self.window.destroy()

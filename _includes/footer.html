@@ -196,6 +196,11 @@
     function generateCatalog (selector) {
         var P = $('div.post-container'),a,n,t,l,i,c;
         a = P.find('h1,h2,h3,h4,h5,h6');
+        if (!a.length) {
+            $('.side-catalog').remove();
+            $('.post-with-catalog').removeClass('post-with-catalog');
+            return;
+        }
         a.each(function () {
             n = $(this).prop('tagName').toLowerCase();
             i = "#"+$(this).prop('id');
@@ -209,11 +214,34 @@
 
     generateCatalog(".catalog-body");
 
-    // toggle side catalog
-    $(".catalog-toggle").click((function(e){
-        e.preventDefault();
-        $('.side-catalog').toggleClass("fold")
-    }))
+    // Keep the active link in view without moving the article.
+    function revealCatalogItem($item) {
+        var list = document.getElementById('catalog-body');
+        if (!list || !list.clientHeight || !$item.length) return;
+
+        var item = $item[0];
+        if (list.scrollWidth > list.clientWidth) {
+            if (item.offsetLeft < list.scrollLeft ||
+                item.offsetLeft + item.offsetWidth > list.scrollLeft + list.clientWidth) {
+                list.scrollLeft = item.offsetLeft;
+            }
+        } else if (item.offsetTop < list.scrollTop) {
+            list.scrollTop = item.offsetTop;
+        } else if (item.offsetTop + item.offsetHeight > list.scrollTop + list.clientHeight) {
+            list.scrollTop = item.offsetTop + item.offsetHeight - list.clientHeight;
+        }
+    }
+
+    // The same section may stay active when the catalog changes orientation.
+    $(window).on("resize", function () {
+        revealCatalogItem($('.catalog-body .active'));
+    });
+
+    $(".catalog-toggle").on("click", function () {
+        var expanded = this.getAttribute("aria-expanded") !== "true";
+        this.setAttribute("aria-expanded", expanded);
+        if (expanded) revealCatalogItem($('.catalog-body .active'));
+    });
 
     /*
      * Doc: https://github.com/davist11/jQuery-One-Page-Nav
@@ -230,7 +258,7 @@
             scrollThreshold: .2,
             begin: null,
             end: null,
-            scrollChange: null,
+            scrollChange: revealCatalogItem,
             padding: 80
         });
     });

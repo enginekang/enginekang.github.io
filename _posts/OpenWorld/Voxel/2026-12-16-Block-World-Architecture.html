@@ -15,9 +15,79 @@ tags:
   - "区块流送"
   - "引擎架构"
 ---
-<p>沿着 X 轴砌一堵石墙，在 <code class="language-plaintext highlighter-rouge">x = 15</code> 的地方挖掉一块石头。站在窗前往右看，应该能看见 <code class="language-plaintext highlighter-rouge">x = 16</code> 那块石头刚露出来的左侧面。</p>
+<p>在一堵横跨两个区块的石墙上挖一扇窗。玩家按下挖掘键，服务器回了成功，墙还在。过了一会儿窗开了，右边那块石头却少了一个面。退出再进，窗又没了。</p>
 
-<p>这两块石头正好分属不同的区块。左边的区块改了一格，右边的区块一格都没改。<strong>如果引擎只给写过数据的区块重建网格，玩家就可能从窗沿看穿右边的石头。</strong></p>
+<p><strong>墙上到底有没有洞，要看谁在什么时候读了哪份数据。</strong> 挖掘回执、画面中的窗沿、射线碰到的墙和重新读档后的石头，都可以单独核对。下面跟着同一格石头走一遍，再把一格小窗扩大到 144 格，看看窗口挪动八格会怎样改变渲染和联机成本。</p>
+
+<p><strong>目录</strong></p>
+
+<!-- toc:begin -->
+<ul>
+  <li><a href="#1-区块边界上的一格石头由谁维护">1. 区块边界上的一格石头由谁维护</a>
+    <ul>
+      <li><a href="#11-世界实例区块和方块状态的归属">1.1 世界实例、区块和方块状态的归属</a></li>
+      <li><a href="#12-从世界坐标算出段内索引和调色板开销">1.2 从世界坐标算出段内索引和调色板开销</a></li>
+    </ul>
+  </li>
+  <li><a href="#2-走到墙边时区块何时可以编辑">2. 走到墙边时区块何时可以编辑</a>
+    <ul>
+      <li><a href="#21-加载票据如何变成已安装的区块">2.1 加载票据如何变成已安装的区块</a></li>
+      <li><a href="#22-观察范围发送范围和碰撞需求为何分开">2.2 观察范围、发送范围和碰撞需求为何分开</a></li>
+      <li><a href="#23-走远再折返区块经历了哪些状态">2.3 走远再折返，区块经历了哪些状态</a></li>
+    </ul>
+  </li>
+  <li><a href="#3-服务器确认挖掘时墙上有洞了吗">3. 服务器确认挖掘时墙上有洞了吗</a>
+    <ul>
+      <li><a href="#31-固定步内的开始取消与完成">3.1 固定步内的开始、取消与完成</a></li>
+      <li><a href="#32-挖掘和批量填充怎样判断成功">3.2 挖掘和批量填充怎样判断成功</a></li>
+      <li><a href="#33-开窗这帧主线程和后台任务怎样交接">3.3 开窗这帧，主线程和后台任务怎样交接</a></li>
+    </ul>
+  </li>
+  <li><a href="#4-一格变化怎样影响网格光照与碰撞">4. 一格变化怎样影响网格、光照与碰撞</a>
+    <ul>
+      <li><a href="#41-右侧区块没有写入为何仍要补面">4.1 右侧区块没有写入为何仍要补面</a></li>
+      <li><a href="#42-补墙后怎样拒绝迟到的碰撞结果">4.2 补墙后怎样拒绝迟到的碰撞结果</a></li>
+    </ul>
+  </li>
+  <li><a href="#5-远端玩家怎样补上缺失的区块版本">5. 远端玩家怎样补上缺失的区块版本</a>
+    <ul>
+      <li><a href="#51-编辑回执与区块增量走两条路径">5.1 编辑回执与区块增量走两条路径</a></li>
+      <li><a href="#52-版本不连续和快照未装好时如何恢复">5.2 版本不连续和快照未装好时如何恢复</a></li>
+    </ul>
+  </li>
+  <li><a href="#6-快速折返为何不能证明保存成功">6. 快速折返为何不能证明保存成功</a>
+    <ul>
+      <li><a href="#61-从待卸载对象到区域文件">6.1 从待卸载对象到区域文件</a></li>
+      <li><a href="#62-用开窗补墙与重启定位首次分歧">6.2 用开窗、补墙与重启定位首次分歧</a></li>
+    </ul>
+  </li>
+  <li><a href="#7-多人同时开窗工作量怎样增长">7. 多人同时开窗，工作量怎样增长</a>
+    <ul>
+      <li><a href="#71-视距翻倍加载和发送范围扩大多少">7.1 视距翻倍，加载和发送范围扩大多少</a></li>
+      <li><a href="#72-同样挖掉-144-格为什么跨区块反而能发增量">7.2 同样挖掉 144 格，为什么跨区块反而能发增量</a></li>
+      <li><a href="#73-连续拆墙时哪条队列先积压">7.3 连续拆墙时，哪条队列先积压</a></li>
+      <li><a href="#74-怎样在延迟内存与恢复成本之间取舍">7.4 怎样在延迟、内存与恢复成本之间取舍</a>
+<!-- toc:end --></li>
+    </ul>
+  </li>
+</ul>
+
+<style>
+.post-container :is(p,li,td) code { white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 767px) {
+  .post-container .table-responsive > .table > :is(thead,tbody) > tr > :is(th,td) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: 14px;
+    padding: 6px;
+    min-width: 4em;
+  }
+}
+</style>
+
+<h2 id="1-区块边界上的一格石头由谁维护">1. 区块边界上的一格石头由谁维护</h2>
+
+<p>把世界坐标固定为 <code class="language-plaintext highlighter-rouge">P = (15, 8, 8)</code>，右边紧挨着 <code class="language-plaintext highlighter-rouge">Q = (16, 8, 8)</code>。两格起初都是石头。把 P 改成空气，Q 的值不变，Q 朝向负 X 的那张面却从被遮挡变成了可见。</p>
 
 <figure style="max-width:560px;margin:1.5em auto">
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 216" width="100%" role="img" aria-label="从上方看石墙。区块 A 在 x = 15 处挖空后，区块 B 在 x = 16 处的石头露出了左侧面。">
@@ -40,254 +110,889 @@ tags:
 </svg>
 </figure>
 
-<p>同一扇窗还有几个观察者。物理系统要让射线穿过洞口，远端玩家要看到墙上的变化，房主关掉游戏再回来，窗也应该还在。这些结果各自在什么时候才算完成？</p>
+<p>下文以迷你世界的 <code class="language-plaintext highlighter-rouge">VoxelWorld</code> 和 <code class="language-plaintext highlighter-rouge">MiniBlock2</code> 为例。2026 年 12 月 16 日首次核对，17 日按原生插件工作副本复核（基线 <code class="language-plaintext highlighter-rouge">ac8fa5e3c271</code>，含本地改动）。带文件名和符号的实现说明来自静态阅读（Verified）。坐标、时刻、版本和负载算例用于推演（Inferred）。联机时序和设备耗时还需实测（not-run）。</p>
 
-<p>下面以迷你世界的 <code class="language-plaintext highlighter-rouge">VoxelWorld</code> 和 <code class="language-plaintext highlighter-rouge">MiniBlock2</code> 为例，从走近这堵墙一直讲到重新打开地图。文中以 2026 年 12 月的代码为依据，坐标和版本号用来推演机制，实际延迟需要在运行中测量。</p>
+<h3 id="11-世界实例区块和方块状态的归属">1.1 世界实例、区块和方块状态的归属</h3>
 
-<h2 id="1-一格方块归谁管">1. 一格方块归谁管</h2>
+<p><strong>权威世界维护方块状态。</strong> 观察者靠近墙时，区块调度器负责把墙装进世界。玩家挖墙时，服务器先判断这次操作能否落到那一格。两条路径在区块表汇合，之后本地画面与碰撞、远端副本、下次读档各有自己的更新时间。</p>
 
-<p><code class="language-plaintext highlighter-rouge">VoxelWorld</code> 和 <code class="language-plaintext highlighter-rouge">BlockWorld</code> 这两个类名很容易让人以为，玩法层和引擎层各存了一份地图。看一下继承关系就清楚了。<code class="language-plaintext highlighter-rouge">VoxelWorld</code> 继承 <code class="language-plaintext highlighter-rouge">BlockWorld</code>，它的 <code class="language-plaintext highlighter-rouge">GetBlockWorld()</code> 直接返回自身。两层访问同一个世界实例中的区块。</p>
+<figure style="max-width:620px;margin:1.5em auto">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 552 430" width="100%" role="img" aria-label="方块世界整体架构。世界管理器按 WorldId 找到权威世界。观察者通过票据调度区块，权威端校验编辑请求并写入区块。方块变化分别影响本地光照、网格和碰撞，通过快照或增量传给远端，在保存时写入区域文件。">
+  <rect width="552" height="430" rx="12" fill="#f5f7fa" />
+  <g font-family="sans-serif" text-anchor="middle" fill="#22374b">
+    <text x="276" y="32" font-size="20" font-weight="bold">VoxelWorldMgr 按 WorldId 找到权威世界</text>
+    <g fill="#e2ebf4" stroke="#adbed0">
+      <rect x="16" y="51" width="252" height="76" rx="8" />
+      <rect x="284" y="51" width="252" height="76" rx="8" />
+    </g>
+    <g font-size="20" font-weight="bold">
+      <text x="142" y="80">观察者移动</text>
+      <text x="410" y="80">玩家请求挖掘</text>
+    </g>
+    <g font-size="18">
+      <text x="142" y="108">更新票据，读档或生成</text>
+      <text x="410" y="108">校验距离、状态和时长</text>
+    </g>
+    <path d="M142 127v35 M410 127v35" stroke="#49657d" stroke-width="2" fill="none" />
+    <path d="M136 158h12l-6 9z M404 158h12l-6 9z" fill="#49657d" />
+    <g font-size="17" fill="#3d566d">
+      <text x="87" y="152">安装区块</text>
+      <text x="470" y="152">完成破坏</text>
+    </g>
+    <rect x="16" y="168" width="520" height="82" rx="8" fill="#075f58" />
+    <g fill="#fff">
+      <text x="276" y="200" font-size="21" font-weight="bold">VoxelWorld 内的区块表</text>
+      <text x="276" y="230" font-size="19">区块 A  →  第 0 段  →  P 从石头变成空气</text>
+    </g>
+    <path d="M276 250v39 M98 289v-21h356v21" fill="none" stroke="#49657d" stroke-width="2" />
+    <path d="M92 285h12l-6 9z M270 285h12l-6 9z M448 285h12l-6 9z" fill="#49657d" />
+    <g fill="#fff" stroke="#b4c6d4">
+      <rect x="14" y="295" width="168" height="119" rx="8" />
+      <rect x="192" y="295" width="168" height="119" rx="8" />
+      <rect x="370" y="295" width="168" height="119" rx="8" />
+    </g>
+    <g font-size="20" font-weight="bold" fill="#075f58">
+      <text x="98" y="327">本地更新</text>
+      <text x="276" y="327">联机复制</text>
+      <text x="454" y="327">存档恢复</text>
+    </g>
+    <g font-size="18">
+      <text x="98" y="361">光照、网格</text><text x="98" y="391">按需重建碰撞</text>
+      <text x="276" y="361">快照或增量</text><text x="276" y="391">更新远端副本</text>
+      <text x="454" y="361">标记需要保存</text><text x="454" y="391">保存时写区域文件</text>
+    </g>
+  </g>
+</svg>
+</figure>
 
-<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>世界管理器 VoxelWorldMgr
-  └─ 世界实例 VoxelWorld
-       ├─ 宿主接入     场景、观察者、编辑入口、联机端点
-       └─ 方块运行时   继承自 BlockWorld 和 LevelAccessor
-            ├─ 区块来源     权威端读取或生成，远端安装副本
-            ├─ 已加载区块   Chunk → ChunkSection → 方块状态
-            └─ 运行时系统   方块行为、流体、光照、碰撞、渲染
-</code></pre></div></div>
+<p>图中间只有一张区块表。<code class="language-plaintext highlighter-rouge">VoxelWorld</code> 继承 <code class="language-plaintext highlighter-rouge">BlockWorld</code>，后者继承 <code class="language-plaintext highlighter-rouge">LevelAccessor</code>。<code class="language-plaintext highlighter-rouge">VoxelWorld.h:135 GetBlockWorld</code> 直接返回 <code class="language-plaintext highlighter-rouge">this</code>。玩法侧和方块运行时操作同一个对象。权威端写入 P 后，远端得先把变化装进自己的世界，才能在那边重新生成窗沿。没有绑定相机的服务器可以跳过本地画面更新。</p>
 
-<p>这里有两种身份值得分清。房主打开一份存档，要靠归档上下文、世界名和地图编号找到内容。运行时给某一个世界派发任务，用的是这次打开得到的世界身份。关掉地图再打开，坐标完全相同，旧世界的后台任务也不能把结果装到新世界上。</p>
-
-<p>同一份程序还可以同时运行多个世界。切换当前活动世界改变了操作目标，管理器仍会遍历已初始化的世界。排查换图后的 CPU 开销时，我会先数一帧里有几个世界在更新。</p>
-
-<h3 id="格子里存什么">格子里存什么</h3>
-
-<p>一个 Chunk 由水平坐标 <code class="language-plaintext highlighter-rouge">(cx, cz)</code> 定位，覆盖 16 × 16 格，纵向随世界高度展开。每 16 格高切成一个 Section，共 4,096 格。把方块坐标换成段坐标时用向下取整。比如 <code class="language-plaintext highlighter-rouge">x = −1</code> 落在第 −1 列，列内位置为 15，恰好与第 0 列相邻。</p>
+<p>同类型的石头可以共用一份硬度定义，窗框的朝向要落实到具体格子，箱子里的物品还要找到那一只箱子。</p>
 
 <table>
   <thead>
     <tr>
-      <th>数据</th>
-      <th>在这堵墙上的含义</th>
-      <th>共享范围</th>
+      <th>状态</th>
+      <th>谁能改变它</th>
+      <th>谁在什么时候读取</th>
     </tr>
   </thead>
   <tbody>
     <tr>
+      <td>世界实例</td>
+      <td>管理器创建、登记和卸载</td>
+      <td>每次更新遍历全部已初始化的世界</td>
+    </tr>
+    <tr>
       <td>方块类型与行为</td>
-      <td>石头有哪些属性，放置或移除时做什么</td>
-      <td>同类方块共用定义</td>
+      <td>方块定义提供属性与回调</td>
+      <td>同类方块共享，例如石头的硬度</td>
     </tr>
     <tr>
       <td>方块状态 BlockState</td>
-      <td>石头、空气，或者某个朝向的窗框</td>
-      <td>同一组属性值可复用同一状态</td>
+      <td>编辑时替换格子引用的状态</td>
+      <td>网格和物理可从同一格读出不同属性</td>
     </tr>
     <tr>
       <td>位置实例 BlockInst</td>
-      <td>例如某个容器在这个位置独有的内容</td>
-      <td>仅对需要独立数据的位置创建</td>
+      <td>需要实例的方块在放入时创建、移除时清理</td>
+      <td>例如打开箱子时读取这只箱子里的物品</td>
+    </tr>
+    <tr>
+      <td>远端副本</td>
+      <td>接收端安装快照，再按版本应用变化</td>
+      <td>远端用自己的区块生成画面和碰撞</td>
     </tr>
   </tbody>
 </table>
 
-<p>如果每格都放一个 64 位指针，光是一个 Section 的指针就占 <code class="language-plaintext highlighter-rouge">4096 × 8 = 32 KiB</code>。整段只有石头时，记录一个状态就能回答任意位置的查询。挖出第一个洞之后，状态表里要能区分石头和空气，格子只需记录表中的编号。</p>
+<p>地图存在哪儿、当前在更新哪个世界，是两个问题。<code class="language-plaintext highlighter-rouge">VoxelWorldMgr.cpp:575 CreateRuntimeWorld</code> 会核对归档根目录、世界名和地图编号，防止同一份内容被重复打开写入。运行中则由 <code class="language-plaintext highlighter-rouge">WorldId</code> 找对象。<code class="language-plaintext highlighter-rouge">VoxelWorldMgr.cpp:825 Tick</code> 遍历世界表，切换当前操作目标后，其他已初始化世界仍能消耗更新时间。</p>
 
-<p>这套实现的局部调色板从 4 位索引开始，最多表示 16 项，4,096 格的索引只占 2 KiB。继续增加状态种类，会用到 5～8 位索引。超过 256 项后改用 16 位全局稠密编号。这里算的只是索引本身的大小。实际占用还包括调色板、内存对齐、光照和实例数据。</p>
+<h3 id="12-从世界坐标算出段内索引和调色板开销">1.2 从世界坐标算出段内索引和调色板开销</h3>
 
-<p>这也解释了一个性能现象。向全石头的段写入第一格空气，可能需要给整段分配索引。随后连续挖掉十格石头，反而可以一直复用已有的两个状态。只统计修改了多少格，很难估计写入成本。</p>
+<p>一个 Chunk 覆盖水平面上的 16 × 16 格。每 16 格高切成一个 Section，共 4,096 格。每个轴都用 <code class="language-plaintext highlighter-rouge">段坐标 = floor(世界坐标 / 16)</code>、<code class="language-plaintext highlighter-rouge">局部坐标 = 世界坐标 − 16 × 段坐标</code> 换算。负数也要向下取整，<code class="language-plaintext highlighter-rouge">x = −1</code> 在第 −1 段的局部位置 15。</p>
 
-<h2 id="2-走到墙边区块何时可用">2. 走到墙边，区块何时可用</h2>
-
-<p>玩家沿着山坡跑向这堵墙时，脚下的地面可能已经画出来，碰撞还在准备。引擎分别维护几种空间需求。</p>
+<p><code class="language-plaintext highlighter-rouge">MiniBlock2/Utils/PalettedTable.h:406 GetIndex</code> 把局部 X 放在低四位，Z 在中间，Y 在高四位。代入 <code class="language-plaintext highlighter-rouge">index = (y × 16 + z) × 16 + x</code> 就能同时算出两块石头的位置。</p>
 
 <table>
   <thead>
     <tr>
-      <th>范围</th>
-      <th>决定什么</th>
-      <th>典型使用者</th>
+      <th>格子</th>
+      <th>段坐标</th>
+      <th>段内坐标</th>
+      <th style="text-align: right">段内索引</th>
     </tr>
   </thead>
   <tbody>
     <tr>
-      <td>加载范围</td>
-      <td>哪些区块要提前读档、生成和保留</td>
-      <td>权威世界的区块调度器</td>
+      <td>P</td>
+      <td>(0, 0, 0)</td>
+      <td>(15, 8, 8)</td>
+      <td style="text-align: right">2,191</td>
     </tr>
     <tr>
-      <td>发送范围</td>
-      <td>这个玩家应该取得哪些区块副本</td>
-      <td>服务端针对该玩家的复制逻辑</td>
-    </tr>
-    <tr>
-      <td>渲染范围</td>
-      <td>本机在哪些区域准备地形画面</td>
-      <td>本地观察者与相机</td>
-    </tr>
-    <tr>
-      <td>碰撞需求</td>
-      <td>哪些位置需要可用的地面和障碍物</td>
-      <td>角色、物理场景</td>
+      <td>Q</td>
+      <td>(1, 0, 0)</td>
+      <td>(0, 8, 8)</td>
+      <td style="text-align: right">2,176</td>
     </tr>
   </tbody>
 </table>
 
-<p>前三项由观察者的视野配置描述。碰撞系统另外跟踪物理需求。服务器替远端玩家准备区块时，可以只加载、发送，不替他绘制画面。房主自己也在玩时，同一个权威世界又可以绑定相机。</p>
+<p>仅凭索引 2,191 找不到那扇窗，还要知道世界、区块的水平坐标和段的纵向编号。第 5 节会用这四项信息还原 P 的世界坐标。</p>
 
-<h3 id="从观察者移动到区块安装">从观察者移动到区块安装</h3>
+<p>假设一个段原来全是石头。若每格保存一个 64 位指针，仅指针就要 <code class="language-plaintext highlighter-rouge">4096 × 8 = 32 KiB</code>。单一状态可以只存一个值。第一次开洞后，调色板要容纳石头和空气，局部索引从 4 位起步，<code class="language-plaintext highlighter-rouge">4096 × 4 / 8 = 2,048</code> 字节。再挖十格，只要状态种类不变，就能沿用这个位宽。</p>
 
-<p>以权威端为例，观察者跨过区块边界，<code class="language-plaintext highlighter-rouge">ChunkMap</code> 移除旧中心的票据，加入新中心的票据。票据记录一份对区块的需求。另一个玩家还站在墙边时，第一个玩家离开不会让这堵墙立即消失。</p>
+<p><code class="language-plaintext highlighter-rouge">MiniBlock2/Utils/CompressBlockStates.cpp:31 GetBlockStatePalettedConfig</code> 给出了方块状态的具体策略。4 位放得下 16 种状态，接下来用 5～8 位哈希调色板，超过 256 种改用 16 位全局编号。这笔账只算格子的索引，还需另计调色板、对齐、光照与实例数据。</p>
 
-<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>观察者跨区，或加载需求发生变化
-  → 更新票据，计算区块需要达到的加载等级
-  → ChunkHolder 跟踪该坐标的准备进度
-  → 读取存档
-      ├─ 有有效数据 → 恢复已有内容，继续未完成的阶段
-      └─ 首次生成   → 建立空白区块，按依赖执行生成阶段
-  → 完整区块排入安装队列
-  → BlockWorld 接收区块，接入模拟、物理与渲染
+<h2 id="2-走到墙边时区块何时可以编辑">2. 走到墙边时区块何时可以编辑</h2>
+
+<p>先把 P 的区块记作 A，把 Q 的区块记作 B。角色向墙走来，A 已经能从世界里查询，B 的后台任务刚刚结束。此刻服务器能否接受对 P 的操作，与客户端能否画对 Q 的左侧面，要分别判断。</p>
+
+<h3 id="21-加载票据如何变成已安装的区块">2.1 加载票据如何变成已安装的区块</h3>
+
+<p>观察者把自己对周围区块的加载需求登记成一张票据。<code class="language-plaintext highlighter-rouge">MiniBlock2/World/ChunkMap.cpp:514 MoveChunkPlayer</code> 同时比较中心与票据。两者都没变就返回，站在原地调整加载范围也能触发更新。移动时撤销旧需求、登记新需求，其他观察者持有的票据仍然有效。</p>
+
+<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>观察者更新中心或范围
+  → ChunkMap 更新票据和目标等级
+  → ChunkHolder 查询已有阶段或安排所需阶段
+       后台任务  读取归档 → 恢复或生成 → 满足相邻阶段依赖
+       完成回调  将安装操作放入队列
+       世界更新  执行安装 → 登记区块 → 恢复物理和流体相关状态
 </code></pre></div></div>
 
-<p>生成要考虑相邻区块。比如树干落在左边，树冠伸进右边。生成树冠时，两侧至少要具备当前阶段所需的地表数据。按阶段声明邻居依赖，调度器就能准备足够的周边数据，避免要求邻居先把所有阶段全部做完。</p>
+<p><code class="language-plaintext highlighter-rouge">MiniBlock2/ChunkGen/ChunkGenModule.cpp:249 Schedule</code> 在第零阶段安排读档，后续阶段先取前一阶段的结果。生成一棵跨界的树时，可以把依赖理解成“在两侧都拿到地表以后再放树冠”。要求邻居先把从地面到树冠的所有工作全部做完，就容易形成彼此等待。这个例子解释阶段依赖，具体邻域由生成阶段配置决定。</p>
 
-<p>生成任务完成与区块进入世界之间隔着一条安装队列。远端客户端还有另一条路径，靠服务端提供的区块快照建立本地副本。要判断现在能不能开窗，先查目标区块是否已经装入世界。要验证窗沿能否正确生成，还要看构建网格时能否读到相邻区块。看到远景、收到数据包、后台任务完成，都不能单独证明目标位置已经可编辑。</p>
+<p>读档还有一处分叉。<code class="language-plaintext highlighter-rouge">MiniBlock2/ChunkGen/ChunkGenModule.cpp:186 OnChunkLoadCompleted</code> 能从已有字节恢复区块，首次加载没有数据时创建初始区块。读取失败会记录错误并按空块重新生成，校验发现数据损坏则进入致命错误分支。若窗户在重启后消失，应先看当次读取的结果，区分写入失败与读取失败后重新生成地形这两种情况。</p>
 
-<h2 id="3-敲掉一格右边为什么也要更新">3. 敲掉一格，右边为什么也要更新</h2>
+<p><strong>后台完成与区块可查之间还隔着一次交接。</strong> <code class="language-plaintext highlighter-rouge">MiniBlock2/ChunkGen/ChunkGenPass.cpp:234 PrimitiveChunkToFullChunkCallback</code> 检查阶段与坐标，<code class="language-plaintext highlighter-rouge">MiniBlock2/World/ServerChunkProvider.cpp:357 ThreadAddChunk</code> 增加数据引用并排入安装操作。常规更新中，<code class="language-plaintext highlighter-rouge">ServerChunkProvider.cpp:300 Tick</code> 执行安装队列。<code class="language-plaintext highlighter-rouge">MiniBlock2/World/BlockWorld.cpp:251 AddChunk</code> 先登记区块，再通知物理系统、执行后处理并恢复流体调度。这样后处理回调才能通过世界查到刚装入的区块。</p>
 
-<p>回到开窗的位置。假设墙在 <code class="language-plaintext highlighter-rouge">z = 8</code>，这次打掉的是 <code class="language-plaintext highlighter-rouge">(15, 8, 8)</code>。用本地编辑接口把这里设为空气，可以沿下面这条路径看清每一层的责任。联机玩法在进入写入逻辑前还需要服务端裁决。</p>
+<h3 id="22-观察范围发送范围和碰撞需求为何分开">2.2 观察范围、发送范围和碰撞需求为何分开</h3>
 
-<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>VoxelWorldEdit  检查坐标、方块定义和已加载的区块
-  → LevelAccessor  取得所在 Chunk，检查高度
-    → Chunk  找到 Section，读取并替换旧状态
-      → ChunkSection  把状态写入压缩表，记录需要跟踪的变更
-    ← Chunk  更新高度图，按需处理光照、实例和方块行为
-  ← LevelAccessor  按标志通知邻居，分发变更回调
-← 编辑入口回读当前位置，统计有效修改
-</code></pre></div></div>
+<p><code class="language-plaintext highlighter-rouge">VoxelWorldChunkViewer.cpp:55 UpdateView</code> 从同一个中心算出三份视野。地形碰撞另外维护哪些段仍被物理场景需要。</p>
 
-<p><strong>为什么写完还要回读？</strong> 移除和放置回调可能再次修改这个位置，甚至让原区块退出世界。入口会重新查询最终状态，核对旧值和最终方块 ID。放置带朝向的窗框时，同一个 ID 可能对应多种朝向。如果玩法要求窗框必须朝外，还要核对最终属性。</p>
+<table>
+  <thead>
+    <tr>
+      <th>需求</th>
+      <th>谁作决定</th>
+      <th>在窗边能观察到的差异</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>加载</td>
+      <td>权威端的区块调度器</td>
+      <td>A 已经驻留，B 还在安装队列里</td>
+    </tr>
+    <tr>
+      <td>发送</td>
+      <td>服务端为每个观察者维护的发送视野</td>
+      <td>房主有 A，远端还没收到 A 的基线</td>
+    </tr>
+    <tr>
+      <td>渲染</td>
+      <td>本地观察者的渲染范围和相机裁剪</td>
+      <td>走出渲染范围或转身看向别处，墙仍在世界里</td>
+    </tr>
+    <tr>
+      <td>碰撞</td>
+      <td>地形物理系统的关注范围和构建状态</td>
+      <td>区块可查时，新形状仍在生成</td>
+    </tr>
+  </tbody>
+</table>
 
-<p>再看一个批量编辑的例子。在同一高度铺一块 <code class="language-plaintext highlighter-rouge">32 × 32</code> 的地板，X、Z 都从 0 到 31，正好覆盖四个 Chunk。假设其中三个已经装好，第四个还没到，且每个可写格子都需要修改。<code class="language-plaintext highlighter-rouge">FillBlocksState</code> 会跳过缺失的区块，返回 <code class="language-plaintext highlighter-rouge">3 × 16 × 16 = 768</code>。地图上已经有了四分之三的地板。先判断目标区域是否就绪、如何补齐缺块，是建造工具需要决定的事。</p>
+<p>看服务端给远端玩家分配的观察者就能理解这种拆分。<code class="language-plaintext highlighter-rouge">VoxelWorldReplicationServer.cpp:115 CreatePeerViewer</code> 用协商视距作为发送范围，再加预加载余量得到加载范围，把渲染范围设为零。玩家在自己的设备上生成画面。</p>
 
-<h3 id="几何上只开一个洞工作会分到哪些地方">几何上只开一个洞，工作会分到哪些地方</h3>
+<p>对 P 发起联机挖掘时，<code class="language-plaintext highlighter-rouge">VoxelWorldReplicationServer.cpp:185 ValidateInteraction</code> 要求玩家已进入世界、目标区块已安装、距离上限有效，还要检查方块中心到观察者的距离和当前发送视野。P 的中心是 <code class="language-plaintext highlighter-rouge">(15.5, 8.5, 8.5)</code>。即使 A 已加载，站得太远仍会被拒绝。这里查的是 P 所在的 A，B 的进度会在生成窗沿时影响结果。</p>
+
+<h3 id="23-走远再折返区块经历了哪些状态">2.3 走远再折返，区块经历了哪些状态</h3>
+
+<p>假设窗已经开好。最后一个玩家走远时，A 什么时候从世界里消失？要看三种对象各自活了多久。调度器用 <code class="language-plaintext highlighter-rouge">ChunkHolder</code> 记录生成进度，世界表里的 <code class="language-plaintext highlighter-rouge">Chunk</code> 供玩法查询，存档拿到的快照可以在前两者退出后继续写入。图中每一行跟踪一种对象，三行可以同时推进。</p>
+
+<figure style="max-width:610px;margin:1.5em auto">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 536 382" width="100%" role="img" aria-label="区块生命周期。调度器保留生成进度，允许复用待卸载对象。区块装进世界后可查，移出后延迟回收。存档快照可以独立完成编码和写入。">
+  <rect width="536" height="382" rx="12" fill="#f5f7fa" />
+  <path d="M16 155h504 M16 266h504" stroke="#ccd8e2" />
+  <g font-family="sans-serif" fill="#22374b">
+    <g transform="translate(0 46)">
+      <text x="18" y="-15" font-size="19" font-weight="bold">调度器 · ChunkHolder</text>
+      <g fill="#e2ebf4">
+        <rect x="16" width="136" height="48" rx="7" />
+        <rect x="184" width="168" height="48" rx="7" />
+        <rect x="384" width="136" height="48" rx="7" />
+      </g>
+      <g text-anchor="middle" font-size="18">
+        <text x="84" y="31">按票据调度</text><text x="268" y="31">持有阶段结果</text><text x="452" y="31">等待卸载</text>
+      </g>
+      <path d="M152 24h24 M352 24h24" stroke="#49657d" stroke-width="2" />
+      <path d="M174 18l9 6-9 6z M374 18l9 6-9 6z" fill="#49657d" />
+    </g>
+    <g transform="translate(0 201)">
+      <text x="18" y="-15" font-size="19" font-weight="bold">世界区块表 · Chunk</text>
+      <g fill="#d9eee9">
+        <rect x="16" width="136" height="48" rx="7" />
+        <rect x="184" width="168" height="48" rx="7" />
+        <rect x="384" width="136" height="48" rx="7" />
+      </g>
+      <g text-anchor="middle" font-size="18">
+        <text x="84" y="31">等待安装</text><text x="268" y="31">已登记，可查询</text><text x="452" y="31">移出后待回收</text>
+      </g>
+      <path d="M152 24h24 M352 24h24" stroke="#49657d" stroke-width="2" />
+      <path d="M174 18l9 6-9 6z M374 18l9 6-9 6z" fill="#49657d" />
+    </g>
+    <g transform="translate(0 314)">
+      <text x="18" y="-15" font-size="19" font-weight="bold">存档 · 已受理的快照</text>
+      <g fill="#fdebd6">
+        <rect x="16" width="136" height="48" rx="7" />
+        <rect x="184" width="168" height="48" rx="7" />
+        <rect x="384" width="136" height="48" rx="7" />
+      </g>
+      <g text-anchor="middle" font-size="18">
+        <text x="84" y="31">后台编码</text><text x="268" y="31">按坐标排队</text><text x="452" y="31">写入区域文件</text>
+      </g>
+      <path d="M152 24h24 M352 24h24" stroke="#49657d" stroke-width="2" />
+      <path d="M174 18l9 6-9 6z M374 18l9 6-9 6z" fill="#49657d" />
+    </g>
+    <path d="M452 94v28h-65 M149 122H84v-20" fill="none" stroke="#007467" stroke-width="2" />
+    <path d="M78 104l6-9 6 9z" fill="#007467" />
+    <text x="268" y="129" text-anchor="middle" font-size="18" fill="#00665c">折返时取回待卸载的对象</text>
+  </g>
+</svg>
+</figure>
+
+<p><code class="language-plaintext highlighter-rouge">MiniBlock2/World/ChunkMap.cpp:267 UpdateChunkScheduling</code> 用两道门槛处理同一个调度等级。数值越大，需求越弱。</p>
 
 <ol>
-  <li><strong>网格。</strong> 原来两格石头相贴，接触面被遮住。左边改成空气，右边的左侧面要重新生成。渲染器把修改区域向三个轴各扩一格，再换算成需要更新的 Section。这个例子覆盖 X 的 14～16，Y、Z 都是 7～9，正好涉及两段。假设没有额外的方块行为，只有左边那一格的方块状态需要保存。</li>
-  <li><strong>光照。</strong> 石头变成空气后，遮光性有变化，光照系统要重新检查该位置。封住天窗要考虑同一列上方的遮挡，拆掉光源还需要清除依赖旧光源的亮度，再由剩余光源补光。光传播越过邻域后，可能再次引发网格更新。</li>
-  <li><strong>碰撞。</strong> 物理系统先比较新旧方块的碰撞形状、整格标志和物理材质。如果只把灰色石墙换成碰撞属性完全相同的红色石墙，可以跳过形状重建。开窗改变了形状，受关注的区域需要更新碰撞。</li>
-  <li><strong>行为。</strong> 相邻的围栏可能要切换连接状态。墙后若有水，流体还会按调度时间推进。权威世界按固定逻辑步处理流体等模拟，渲染按帧更新。</li>
+  <li><strong>退出活动范围。</strong> 等级超过 <code class="language-plaintext highlighter-rouge">m_MaxViewDistance</code>，坐标进入待移出集合。真正执行 <code class="language-plaintext highlighter-rouge">RemoveChunk</code> 后，玩法才查不到 A。此时生成器还可能需要 A 的数据来完成相邻区块。</li>
+  <li><strong>退出生成范围。</strong> 等级超过 <code class="language-plaintext highlighter-rouge">GetMaxChunkDistance()</code>，调度器才把持有对象列为待丢弃。这个上限在活动范围上加了生成阶段数（<code class="language-plaintext highlighter-rouge">ChunkMap.h:98</code>）。一次远距离传送可以同时跨过两道门槛。</li>
+  <li><strong>交给存档。</strong> <code class="language-plaintext highlighter-rouge">ChunkMap.cpp:339 ProcessUnloads</code> 分别处理持有对象、世界移除和保存。若持有对象还有待保存的区块，就等相关任务结束。提取快照或提交失败时保留对象重试，受理成功后可移出待卸载集合。区域文件的写入随后由存档系统负责。</li>
 </ol>
 
-<h3 id="这一帧还要等哪些任务">这一帧还要等哪些任务</h3>
+<p>离开后，世界表里已经查不到 A，折返仍可能复用原来的生成结果。留在窗边，A 一直可查，也可以通过主动保存提取快照。<strong>保存和卸载可以分别发生。</strong></p>
 
-<p>在 <code class="language-plaintext highlighter-rouge">BlockWorld::Tick</code> 中，区块调度先推进。权威世界再以 50 毫秒为一步推进方块和流体等逻辑，一次更新最多追赶 10 步，触及上限就清掉剩余积压。地形物理在这个循环外更新。即使某一帧补跑了三步模拟，也不能据此推算上传了三次网格。</p>
+<h2 id="3-服务器确认挖掘时墙上有洞了吗">3. 服务器确认挖掘时墙上有洞了吗</h2>
 
-<p>网格编译在后台读取区块和邻域快照，完成后还要排队上传。如果快照仍持有调色板数据，安全写入路径会在需要时先复制再修改。这样后台任务能读完整的一版数据，也意味着持续编辑时会有多版数据短暂共存。分析内存峰值时，可以同时记录在途任务数、快照持有时间和首次写入触发的复制量。</p>
+<p>先约定这次是远端玩家按住挖掘键，操作由服务器裁决。若日志只记一行“成功”，会把<strong>接受开始请求、完成破坏、对方看到窗</strong>混在一起。</p>
 
-<h2 id="4-刚挖开又补上晚到的结果怎么办">4. 刚挖开又补上，晚到的结果怎么办</h2>
+<h3 id="31-固定步内的开始取消与完成">3.1 固定步内的开始、取消与完成</h3>
 
-<p>假设物理线程还在为洞口生成形状，玩家马上把石头补了回去。旧任务拿到的快照是完整的，算出来的洞口也完全符合当时的墙。问题出在交付时，当前世界已经变了。</p>
+<p>服务器会先接收请求并排队。等权威逻辑步开始，<code class="language-plaintext highlighter-rouge">VoxelWorldReplicationServer.cpp:1251 OnAuthorityTickBegin</code> 才把请求交给编辑逻辑。收到数据包和实际修改方块可以落在不同的帧。</p>
+
+<p><code class="language-plaintext highlighter-rouge">MiniBlock2/World/BlockWorld.cpp:213 Tick</code> 只在权威世界推进方块模拟。<code class="language-plaintext highlighter-rouge">MiniBlock2/World/LevelTicker.h:13 Advance</code> 每满 50 毫秒走一步，一次最多追赶 10 步，达到上限就清掉剩余积压。没有积压时，一帧 16 毫秒可以走零步，一帧 160 毫秒可以走三步。地形物理在这个循环外更新，即使本帧走了三步，地形物理的这次更新入口也只调用一次。</p>
+
+<p>正常挖掘需要等多久？<code class="language-plaintext highlighter-rouge">VoxelWorldEditAuthority.cpp:85 ComputeDestroyTicks</code> 读取方块硬度，缺少定义时用 1，非有限值或小于 0.05 的值按 0.05 处理。等待步数为 <code class="language-plaintext highlighter-rouge">ceil(修正后的硬度 × 20)</code>。假设这块石头的硬度是 1.25，开始于第 200 步，至少要等 25 步。</p>
 
 <table>
   <thead>
     <tr>
-      <th>时刻</th>
-      <th>世界里的方块</th>
-      <th>物理侧发生的事</th>
+      <th>权威逻辑步</th>
+      <th>玩家动作</th>
+      <th>服务器掌握的事实</th>
+      <th>P 的状态</th>
     </tr>
   </thead>
   <tbody>
     <tr>
-      <td>T0</td>
+      <td>200</td>
+      <td>开始挖 P</td>
+      <td>记录位置、完整状态编号、起点 200 和时长 25，可回成功</td>
       <td>石头</td>
-      <td>墙的碰撞已经生效</td>
     </tr>
     <tr>
-      <td>T1</td>
-      <td>空气</td>
-      <td>任务 A 取走开窗后的快照</td>
+      <td>224</td>
+      <td>尝试完成</td>
+      <td>已等 24 步，时间不足，拒绝</td>
+      <td>石头</td>
     </tr>
     <tr>
-      <td>T2</td>
-      <td>石头</td>
-      <td>内容再次改变，原快照过期</td>
-    </tr>
-    <tr>
-      <td>T3</td>
-      <td>石头</td>
-      <td>A 返回，安装前检查发现内容版本不符，拒绝旧结果</td>
+      <td>225</td>
+      <td>携带新序号再次完成</td>
+      <td>若交互仍有效、位置和完整状态编号相同，允许写入</td>
+      <td>写入成功后为空气</td>
     </tr>
   </tbody>
 </table>
 
-<p>在 <code class="language-plaintext highlighter-rouge">SectionPhysicsEntry::CanAccept</code> 里，可以看到四项检查。当前仍有人需要这段碰撞，世界代次相同，构建请求代次相同，内容版本相同。换地图、走远后折返、原地连续编辑，分别可能让这些条件失效。</p>
+<p><code class="language-plaintext highlighter-rouge">VoxelWorldEditAuthority.cpp:100 HandleDestroy</code> 还处理两个容易漏掉的分支。取消会删除进度并返回成功，墙仍完好。即时破坏只有在策略允许时才直接走 <code class="language-plaintext highlighter-rouge">TryDestroy</code>。普通挖掘比较的是开始和完成时的完整状态编号，因此把同一类型的窗框转个方向也能让完成检查失败。</p>
 
-<p><strong>快照保证任务读到的内容自洽，安装前的检查保证结果仍适用。</strong> 两个条件缺一不可。定位“窗已补上，射线却能穿过墙”时，应把请求发出、任务完成和形状安装分开记录。只看后台任务成功的次数，无法判断最后生效的是哪一版墙。</p>
+<p>为什么第 225 步要用新序号？<code class="language-plaintext highlighter-rouge">VoxelWorldEditAuthority.cpp:159 Process</code> 先调用 <code class="language-plaintext highlighter-rouge">AcceptSequence</code>，再检查挖掘条件。第 224 步虽然没挖掉石头，那个序号已经被接收。原样重发会先被序号检查拦下。</p>
 
-<h2 id="5-另一位玩家怎样得到这扇窗">5. 另一位玩家怎样得到这扇窗</h2>
+<h3 id="32-挖掘和批量填充怎样判断成功">3.2 挖掘和批量填充怎样判断成功</h3>
 
-<p>新来的玩家需要先知道整段墙长什么样。服务端根据发送范围通知客户端取得区块，客户端用缓存或完整快照建立本地基线。之后，服务端从世界的变更集中取出需要复制的内容，按接收方的进度安排增量或重新同步。</p>
-
-<p>以一个已经装入的区块为例，客户端持有版本 100。下面的版本号表示区块复制的进度，一次更新可以包含多个格子。</p>
+<p>如果把上面的场景换成建造工具批量开窗，接口的成功条件也跟着变了。</p>
 
 <table>
   <thead>
     <tr>
-      <th>收到的增量</th>
-      <th>能否直接应用</th>
+      <th>入口</th>
+      <th>实际检查</th>
+      <th>返回值能说明什么</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>普通挖掘完成</td>
+      <td>匹配进度、位置、状态和时间，再写空气</td>
+      <td>当前完成请求是否被接受</td>
+    </tr>
+    <tr>
+      <td>即时破坏</td>
+      <td>检查目标有内容，再写空气</td>
+      <td>此次直接破坏是否通过入口检查</td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">SetBlock</code></td>
+      <td>把一个坐标当成起止相同的填充区域</td>
+      <td>是否有一格计入有效修改</td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">FillBlocksState</code></td>
+      <td>逐格取已加载区块，修改后回读</td>
+      <td>满足条件的实际修改数</td>
+    </tr>
+  </tbody>
+</table>
+
+<p><code class="language-plaintext highlighter-rouge">VoxelWorldEdit.cpp:86 SetLoadedBlockState</code> 对填充操作做了额外回读。移除和放置回调能再次修改同一个位置，甚至让区块退出世界。下面的伪代码省略了坐标规范化和注册检查。</p>
+
+<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>旧状态 = 从已加载区块读 P
+若旧状态不可用或已经等于目标，跳过
+被替换值 = 写入 P
+最终状态 = 从世界重新查询 P
+计为一次修改 = 被替换值等于旧状态
+             且最终状态有效、不同于旧状态
+             且最终方块 ID 等于目标方块 ID
+</code></pre></div></div>
+
+<p>这也说明为何填充计数正确，窗框朝向仍有出错的余地。最后一步核对的是方块 ID。若要求窗框朝外，还得核对最终状态里的朝向。</p>
+
+<p>把高度固定，X、Z 都从 0 到 31，填充正好覆盖四个区块。假设三个区块已加载，第四个始终缺失，其余每格都符合修改条件。<code class="language-plaintext highlighter-rouge">VoxelWorldEdit.cpp:120 FillBlocksState</code> 会跳过缺失区块，返回 <code class="language-plaintext highlighter-rouge">3 × 16 × 16 = 768</code>。已经写入的 768 格地板会保留。需要整块地板同时出现的建造工具，还得设计就绪检查和补齐策略。</p>
+
+<h3 id="33-开窗这帧主线程和后台任务怎样交接">3.3 开窗这帧，主线程和后台任务怎样交接</h3>
+
+<p>假设房主的世界既处理远端请求，又绑定了本地相机。第 225 步把 P 写成空气，能赶上这一帧的画面吗？先按 <code class="language-plaintext highlighter-rouge">VoxelWorld.cpp:324 TickWorld</code> 和 <code class="language-plaintext highlighter-rouge">BlockWorld.cpp:235 RunAuthorityTick</code> 排出主线程的执行顺序。</p>
+
+<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>主线程 · 房主
+  收取请求 → 推进区块调度，执行安装队列
+  每个权威逻辑步
+    校验操作序号 → 处理编辑 → 排入回执
+    方块调度 → 流体 → 随机更新 → 位置实例
+    处理延迟回收 → 收集区块变化
+  地形物理 → 发起构建，处理完成队列
+  复制端点 → 再收集变化，推进快照与发送
+  绑定相机时 → 渲染器安排编译，消费上传队列
+</code></pre></div></div>
+
+<p><strong>同一帧内，主线程刚发出任务，就可能开始处理前几帧的结果。</strong> 这一帧能否提交新窗沿，取决于相关段是否已进入编译、是否编完，以及上传队列是否轮到它。下面按常规多线程配置，分别看后台读什么、结果由谁应用。</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>工作</th>
+      <th>后台任务</th>
+      <th>结果在哪里生效</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>装入 B</td>
+      <td>按坐标读档，依次满足生成阶段的依赖</td>
+      <td>回调把安装操作排队，主线程执行 <code class="language-plaintext highlighter-rouge">AddChunk</code>，随后释放队列持有的数据引用</td>
+    </tr>
+    <tr>
+      <td>窗沿</td>
+      <td>用本段和邻域的只读快照生成网格</td>
+      <td>主线程从上传队列取回 <code class="language-plaintext highlighter-rouge">RenderSection</code>，提交网格</td>
+    </tr>
+    <tr>
+      <td>碰撞</td>
+      <td>读取带版本的碰撞快照，生成形状列表</td>
+      <td>主线程处理完成队列，校验后更新物理场景</td>
+    </tr>
+    <tr>
+      <td>远端 A</td>
+      <td>解码收到的完整快照</td>
+      <td>远端主线程核对请求与同步上下文，再安装或替换区块</td>
+    </tr>
+    <tr>
+      <td>存档</td>
+      <td>将保存时提取的快照编码为字节</td>
+      <td>专用 I/O 线程按坐标写入区域文件。选择同步等待时，调用方会阻塞</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>顺着一次开窗查耗时，可以在下面三处分别记录任务发出和结果生效的时刻。</p>
+
+<ol>
+  <li><strong>读档与写盘。</strong> <code class="language-plaintext highlighter-rouge">ChunkGenModule.cpp:171 ScheduleChunkLoad</code> 在加载任务里调用 <code class="language-plaintext highlighter-rouge">ReadChunkBytes</code>。写入则从 <code class="language-plaintext highlighter-rouge">ChunkArchive.cpp:23 Save</code> 经 <code class="language-plaintext highlighter-rouge">ChunkIOWorker.cpp:67 SaveAsync</code> 交给编码任务，再由同文件第 444 行的 <code class="language-plaintext highlighter-rouge">IOThreadMain</code> 取出写入请求。</li>
+  <li><strong>构建与生效。</strong> <code class="language-plaintext highlighter-rouge">ViewSection.cpp:201 BeginCompileChunk</code> 派发网格任务，<code class="language-plaintext highlighter-rouge">BlockWorldRenderer.cpp:783 EndCompileRenderSections</code> 取回上传项并调用 <code class="language-plaintext highlighter-rouge">RenderSection.cpp:411 EndCompileMesh</code>。提交上传后还要等实际绘制，才能从屏幕上看到窗。碰撞走另一条队列，见 <code class="language-plaintext highlighter-rouge">TerrainPhysicsSystem.cpp:1056 StartBuilds</code> 和第 262 行的 <code class="language-plaintext highlighter-rouge">Tick</code>。画面已开窗而射线仍击中墙时，先检查哪一版碰撞已经安装。</li>
+  <li><strong>收包与应用。</strong> <code class="language-plaintext highlighter-rouge">VoxelWorldReplicationClient.cpp:406 BeforeWorldTick</code> 处理接收端工作。第 520 行的 <code class="language-plaintext highlighter-rouge">PumpDecodeCompletions</code> 会淘汰已失效的解码结果。排查窗口迟迟不出现，至少分开记录消息到达、区块安装和网格上传三个时刻。</li>
+</ol>
+
+<h2 id="4-一格变化怎样影响网格光照与碰撞">4. 一格变化怎样影响网格、光照与碰撞</h2>
+
+<p>现在跟着第 225 步的写入往下走。只有 P 从石头变成了空气，但画面和碰撞都要重新看一遍周围的格子。</p>
+
+<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>LevelAccessor  找到 A，检查高度
+  └─ Chunk     找到第 0 段，记录写入前是否为空
+       └─ ChunkSection  替换索引 2191 的状态，通知已挂接的变更跟踪器
+     Chunk     更新高度图和光照，执行移除或添加回调，通知渲染，记为需要保存
+LevelAccessor  根据标志处理更新和邻居通知
+  └─ BlockWorld  通知区块提供者和地形物理系统
+</code></pre></div></div>
+
+<p><code class="language-plaintext highlighter-rouge">MiniBlock2/Core/ChunkSection.cpp:80 SetBlockState</code> 在新旧值不同时才记录变化。后台任务若仍持有旧表，安全写入路径在写锁内调用 <code class="language-plaintext highlighter-rouge">MiniBlock2/Utils/PalettedTable.h:730 EnsureUniqueForWrite</code>，引用计数大于一就先复制。旧任务读到的仍是一面完整的墙，新的读取者才能看到洞。持续编辑的内存峰值取决于同时存活的快照和复制量。</p>
+
+<h3 id="41-右侧区块没有写入为何仍要补面">4.1 右侧区块没有写入为何仍要补面</h3>
+
+<p>Q 左边的面是否可见取决于 P。<code class="language-plaintext highlighter-rouge">P = 石头</code> 时，两块石头之间的接触面可以省掉。<code class="language-plaintext highlighter-rouge">P = 空气</code> 时，负责 B 的网格构建任务必须重新读取 A 的边界。</p>
+
+<p>在 <code class="language-plaintext highlighter-rouge">MiniBlock2/Core/Chunk.cpp:28 SetBlockState</code> 中，遮光或发光属性变化会触发光照检查，整段从空到非空或反过来还会更新光照系统里的段状态。随后 <code class="language-plaintext highlighter-rouge">NotifyBlockStateChanged</code> 把变化送到渲染器。<code class="language-plaintext highlighter-rouge">MiniBlock2/Rendering/BlockWorldRenderer.cpp:809 SetBlocksDirty</code> 把修改盒向三个轴各扩一格，再枚举覆盖的段。</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>轴</th>
+      <th>扩展后的坐标</th>
+      <th>涉及的段</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>X</td>
+      <td>14 到 16</td>
+      <td>0 和 1</td>
+    </tr>
+    <tr>
+      <td>Y</td>
+      <td>7 到 9</td>
+      <td>0</td>
+    </tr>
+    <tr>
+      <td>Z</td>
+      <td>7 到 9</td>
+      <td>0</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>共涉及两个候选段。P 所在段删掉旧几何，Q 所在段补上左侧面。光照后续传播还会带来其他更新，因此这两个段只描述这次直接通知。</p>
+
+<p><strong>如果开窗时 B 还没装进来呢？</strong> 把相机固定在能看见窗沿的位置，让 A 先装好并完成挖掘，再放行 B。此时可以追两次不同的通知。</p>
+
+<ol>
+  <li><strong>改 P 时。</strong> <code class="language-plaintext highlighter-rouge">SetBlocksDirty</code> 算出了包括 B 在内的范围。若此时拿不到 B 的区块数据，这个范围本身无法生成 Q 的面。</li>
+  <li><strong>装 B 时。</strong> <code class="language-plaintext highlighter-rouge">BlockWorld.cpp:276</code> 在 <code class="language-plaintext highlighter-rouge">AddChunk</code> 末尾主动调用 <code class="language-plaintext highlighter-rouge">SetChunkDirty</code>。渲染器已激活时，<code class="language-plaintext highlighter-rouge">BlockWorldRenderer.cpp:834</code> 会把 B 整列有效段重新标脏，触发可见性收集。B 进入编译后，<code class="language-plaintext highlighter-rouge">ViewSection.cpp:210</code> 以 B 为中心取半径 1 的邻域，<code class="language-plaintext highlighter-rouge">ChunkRenderRegion.cpp:342</code> 从可取得的区块采集快照。</li>
+</ol>
+
+<p>只要此时 A 仍可读，快照里的 P 已为空气，B 就有了补出 Q 左侧面的数据。这个对照实验中不要移动相机或再敲一次墙，否则会引入额外的刷新机会。</p>
+
+<p>光照也有自己的调度时机。<code class="language-plaintext highlighter-rouge">ChunkMap.cpp:497 Tick</code> 在处理完区块调度和卸载后尝试推进光照，<code class="language-plaintext highlighter-rouge">ThreadedLightSystem.cpp:81 TryScheduleUpdate</code> 在多线程配置下派发后台工作，启用单线程生成时直接执行。窗沿已经补齐、亮度还没变时，可以单独检查光照任务。</p>
+
+<p>这里很容易把“补面”和“通知邻居执行玩法行为”混为一谈。<code class="language-plaintext highlighter-rouge">MiniBlock2/Core/MiniBlockCommon.h:175 kBlockFlagUpdateRemoveAdd</code> 包含更新、移除和添加标志，默认填充标志还包含 <code class="language-plaintext highlighter-rouge">kBlockFlagNotifyNeighbor</code>。<code class="language-plaintext highlighter-rouge">MiniBlock2/World/LevelAccessor.cpp:129 SetBlockState</code> 根据这个额外位调用邻居行为。<strong>挖掉石头后，旁边的石头需要补面，即便这次写入没有要求逐个执行邻居行为。</strong> 检查围栏连接和检查窗沿漏面要沿不同路径排查。</p>
+
+<h3 id="42-补墙后怎样拒绝迟到的碰撞结果">4.2 补墙后怎样拒绝迟到的碰撞结果</h3>
+
+<p><code class="language-plaintext highlighter-rouge">MiniBlock2/Physic/Terrain/TerrainPhysicsSystem.cpp:93 GetCollisionSignature</code> 取出碰撞形状、是否整格和由摩擦系数得到的物理材质标识。把灰砖刷成红砖，如果这三项都不变，碰撞更新就能提前结束。把石头改成空气时，系统枚举受影响的段，在仍受关注的区域安排重建。</p>
+
+<p>设开窗时，这一段的碰撞内容版本升到 41，后台任务取走了这份快照。玩家立即补墙，版本升到 42。此时即便先前的任务顺利完成，它给出的形状也只适用于开窗时的墙。</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>交付时要问的问题</th>
+      <th>能拦住哪类过期结果</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>还有对象需要这段碰撞吗</td>
+      <td>玩家已经走远</td>
+    </tr>
+    <tr>
+      <td>任务属于当前世界代次吗</td>
+      <td>关闭地图后又打开了同名地图</td>
+    </tr>
+    <tr>
+      <td>请求代次相同吗</td>
+      <td>同一段取消构建后又发起新请求</td>
+    </tr>
+    <tr>
+      <td>内容版本相同吗</td>
+      <td>在原地连续开窗、补墙</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>四项条件来自 <code class="language-plaintext highlighter-rouge">MiniBlock2/Physic/Terrain/TerrainPhysicsTypes.cpp:92 CanAccept</code>。实际安装处 <code class="language-plaintext highlighter-rouge">MiniBlock2/Physic/Terrain/TerrainPhysicsSystem.cpp:485 CompleteBuild</code> 还会检查段记录是否仍存在、数据能否读取、构建是否成功。这里有三种很不一样的结果。</p>
+
+<ol>
+  <li><strong>版本过期。</strong> 41 与 42 不符，丢弃旧结果，按当前需求安排最新工作。</li>
+  <li><strong>构建失败。</strong> 在仍有需求且可读时安排重试。没有现成碰撞体时还会尝试建立临时地面。</li>
+  <li><strong>成功且形状列表为空。</strong> 清除旧碰撞体和临时地面，把这一段记为已就绪且为空。只挖一扇窗通常还剩墙，拆空整段才适合验证这个分支。</li>
+</ol>
+
+<p>快照保护读取过程，安装检查保护当前世界。复现“已经补墙，射线却仍能穿过”时，要同时记录取快照和安装两处的版本。只统计后台成功次数，看不出哪一版最终生效。</p>
+
+<h2 id="5-远端玩家怎样补上缺失的区块版本">5. 远端玩家怎样补上缺失的区块版本</h2>
+
+<p>站在墙对面的玩家既没有按挖掘键，也不需要知道挖了多久。他需要知道的是 A 里哪一格变了，以及这条消息能不能接在手里的区块版本后面。</p>
+
+<h3 id="51-编辑回执与区块增量走两条路径">5.1 编辑回执与区块增量走两条路径</h3>
+
+<p><code class="language-plaintext highlighter-rouge">VoxelWorldEditAuthority.cpp:144 QueueAck</code> 把带操作序号和接受结果的回执排给请求方。另一条路径从区块变更集开始。<code class="language-plaintext highlighter-rouge">VoxelWorldReplicationServer.cpp:979 QueueChangedChunks</code> 取出变化，以区块为单位推进复制版本，再根据接收方的进度选择增量或完整同步。一个变更集可以包含许多格，挖掘请求的序号和区块版本各自递增。</p>
+
+<p><code class="language-plaintext highlighter-rouge">OnAuthorityTickEnd</code> 在逻辑步末收集变化，<code class="language-plaintext highlighter-rouge">AfterWorldTick</code> 在整次世界更新后还会再收集一次（同文件第 1307、1177 行）。只有取到变更集的区块才在这里推进版本。</p>
+
+<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>发起者             权威世界                         观察者
+开始挖 P    →      记下第 200 步
+收到成功    ←      回执对应开始请求                  仍持有 A 的版本 100
+完成挖 P    →      第 225 步把 P 写成空气
+收到成功    ←      回执对应完成请求
+                   收集 A 的变化，版本 100 → 101  →  校验基线与内容
+                                                     写入 P，更新本地网格和碰撞
+</code></pre></div></div>
+
+<p>图中两类消息分行表示各自的职责，网络到达顺序需要另行观察。对于已建立基线的玩家，增量排队失败时服务端会安排重新取得区块。遇到要求完整快照的变更集时，也会根据对方是否已经初始化或正在接收而重新安排同步。</p>
+
+<p>再把第 1 节的 2,191 送到另一端。<code class="language-plaintext highlighter-rouge">VoxelWorldReplicationClient.cpp:1072 ApplyDelta</code> 把单格消息或一批变化解成统一的记录。<code class="language-plaintext highlighter-rouge">MiniBlock2/World/ClientChunkProvider.cpp:212 ApplyRemoteBlockChanges</code> 在主线程检查索引、段高和方块状态。同一次更新里，重复写到同一个段和索引时，后面的值覆盖前面的值。</p>
+
+<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>区块 A 横向原点 = (0, 0)，段高 = 0
+局部 X = 2191 % 16             = 15
+局部 Z = floor(2191 / 16) % 16 = 8
+局部 Y = floor(2191 / 256)     = 8
+世界位置 = (0 + 15, 0 × 16 + 8, 0 + 8) = (15, 8, 8)
+</code></pre></div></div>
+
+<p>远端在自己的世界把 P 写成空气，也会触发本地渲染和物理更新。当 B 已安装、相邻段的更新任务也正常运行时，远端就能根据 A 的变化补上 Q 的左侧面，无需为 Q 伪造一次方块修改。</p>
+
+<h3 id="52-版本不连续和快照未装好时如何恢复">5.2 版本不连续和快照未装好时如何恢复</h3>
+
+<p>先看消息是否仍属于当前这次区块同步。如果客户端已经停止跟踪这个区块，或同步上下文发生了变化，接收端把它记为过期并丢弃。下表假设上下文匹配，每一行都从本地已安装版本 100 独立开始。<code class="language-plaintext highlighter-rouge">VoxelWorldReplicationClient.cpp:1021 HandleDelta</code> 同时检查基线匹配和目标版本连续。</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>收到的消息</th>
+      <th>处理结果</th>
       <th>原因</th>
     </tr>
   </thead>
   <tbody>
     <tr>
       <td>100 → 101</td>
-      <td>满足版本条件</td>
-      <td>本地基线吻合，目标版本连续，还要检查变更内容</td>
+      <td>可以继续校验内容并应用</td>
+      <td>基线相同，向前一版</td>
     </tr>
     <tr>
       <td>103 → 104</td>
-      <td>不能</td>
-      <td>客户端缺少从 100 到 103 的变化</td>
+      <td>请求完整同步</td>
+      <td>缺少 100 之后的三次变化</td>
     </tr>
     <tr>
       <td>100 → 102</td>
-      <td>不能</td>
-      <td>当前增量接口只接受向前一版</td>
+      <td>请求完整同步</td>
+      <td>基线正确，目标跳了一版</td>
+    </tr>
+    <tr>
+      <td>100 → 101，局部索引 4096</td>
+      <td>应用失败，重新同步</td>
+      <td>最大合法索引为 4095</td>
     </tr>
   </tbody>
 </table>
 
-<p>即使最后一条消息恰好写着“这里是石头”，丢掉的几条变化还可能改过旁边的窗框。直接覆盖这一格再把版本抬到 104，客户端就会把一面缺了窗框的墙当成最新状态。</p>
+<p>假如漏掉的消息还改过窗框，直接把 P 写成空气，再把版本抬到 104，就会把一面缺窗框的墙误认成最新版本。</p>
 
-<p>快照还没装好时，客户端在允许的阶段暂存增量。暂存数量或字节数超过限制，就清掉积压并重新请求完整状态。安装成功后，远端仍要在本机生成网格和碰撞。远端玩家没看见窗时，先读他的方块状态，再决定是查复制进度，还是查渲染队列。</p>
+<p>快照正在传输、解码或安装时，还没有可用的基线。允许暂存的阶段会把增量按区块排队。已有 64 条时再来一条，或加入新消息后合计超过 256 KiB，就清空积压并请求完整同步。字节数按载荷加消息对象大小计算（<code class="language-plaintext highlighter-rouge">VoxelWorldReplicationClient.h:224</code>）。</p>
 
-<h2 id="6-为什么走远再回来还不能证明存档成功">6. 为什么走远再回来，还不能证明存档成功</h2>
+<p>排查远端漏面时，先读 P 的值和安装版本。P 仍是石头就查复制进度，P 已为空气就查 B 的标记、邻居读取和网格上传。</p>
 
-<p>区块离开活动世界后，负责跟踪准备进度的 <code class="language-plaintext highlighter-rouge">ChunkHolder</code> 可能还在等待生成任务收尾或等待保存。此时玩家折返，调度器可以取回待卸载对象。即使已经把快照交给存档系统，读取也有机会命中尚未写完的内存数据。</p>
+<h2 id="6-快速折返为何不能证明保存成功">6. 快速折返为何不能证明保存成功</h2>
 
-<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>最后一份加载需求消失
-  → 区块移出活动世界，达到回收条件后等待任务收尾
-  → 需要保存的区块提取快照，提交后台任务
-      ├─ 提取或入队失败 → 保留持有对象，等待重试
-      └─ 受理成功 → 后台编码 → 排队写入区域文件
-</code></pre></div></div>
+<p>开窗后走出加载范围，等墙消失再回头。即使窗还在，刚才那趟往返也能在没有读取磁盘的情况下完成。</p>
 
-<p><code class="language-plaintext highlighter-rouge">ChunkIOWorker::ReadChunkBytes</code> 会先查这个位置有没有正在写入的数据。如果编码已经完成，可以直接读内存中的字节。如果手里只有快照，还可以在释放锁后当场编码。两处都没命中才去读区域文件。</p>
+<h3 id="61-从待卸载对象到区域文件">6.1 从待卸载对象到区域文件</h3>
 
-<p>这里要分别验证两件事。快速折返能检查区块回收和重新取得时是否连续。要验证正常保存后的恢复，还应等待保存结束，关闭世界，重启进程，打开同一份归档，重新读取窗洞和相邻方块。这样才能排除旧世界对象和进程内缓存的影响。</p>
+<p><code class="language-plaintext highlighter-rouge">MiniBlock2/World/BlockWorld.cpp:381 RemoveChunk</code> 先通知物理系统，再把区块移出活动表，让它离开世界并延迟回收。负责生成进度的 <code class="language-plaintext highlighter-rouge">ChunkHolder</code> 另有生命周期。玩家马上折返时，<code class="language-plaintext highlighter-rouge">MiniBlock2/World/ChunkMap.cpp:267 UpdateChunkScheduling</code> 可以从待卸载集合取回原对象。</p>
 
-<h2 id="7-用同一扇窗做三次对照">7. 用同一扇窗做三次对照</h2>
+<p>快照已交给存档，折返时还有第二处能读到那扇窗。<code class="language-plaintext highlighter-rouge">MiniBlock2/World/ChunkIOWorker.cpp:30 ReadChunkBytes</code> 会先查同一坐标的待写记录。命中编码好的字节就直接返回，只有快照时会在释放锁后现场编码。没有命中或者现场编码失败，才从区域文件读取。</p>
 
-<p>我会在区块内部和边界各开一扇窗，保持墙的材质、光源和观察位置相同，再做三次对照。</p>
+<table>
+  <thead>
+    <tr>
+      <th>阶段</th>
+      <th>谁持有数据</th>
+      <th>成功后交给谁</th>
+      <th>失败或退出时如何处理</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>活动区块</td>
+      <td>世界的区块表</td>
+      <td>从活动表移出，延迟释放</td>
+      <td>离开时停止该区块的实例更新</td>
+    </tr>
+    <tr>
+      <td>等待卸载</td>
+      <td>调度器的待卸载集合</td>
+      <td>等生成收尾，把快照交给归档</td>
+      <td>已有区块但保存未受理，保留并重试</td>
+    </tr>
+    <tr>
+      <td>编码与写入</td>
+      <td>存档工作线程和待写记录</td>
+      <td>编码后排队写入区域文件</td>
+      <td>记录失败，等待同步结果</td>
+    </tr>
+    <tr>
+      <td>世界关闭</td>
+      <td>世界管理器</td>
+      <td>停止复制、释放观察者、清理区块提供者</td>
+      <td>检查刷新结果，另查世界是否已注销</td>
+    </tr>
+  </tbody>
+</table>
+
+<p><strong>先开窗再补墙，两份存档快照谁先写？</strong> 假设两次修改后都单独发起保存，同一坐标依次拿到写入版本 7 和 8。版本 8 可能先编码完。<code class="language-plaintext highlighter-rouge">ChunkIOWorker.cpp:308 HandleTask</code> 合并同坐标的待写记录时保留较新版本的字节。如果 8 已经落盘，迟到的 7 会在第 364 行的 <code class="language-plaintext highlighter-rouge">DrainOnePending</code> 中被跳过。这两道检查分别保护等待写入和已经写入的墙。这里的编号只描述本次存档工作线程收到的保存顺序。</p>
+
+<p>关闭世界时也有顺序约束。<code class="language-plaintext highlighter-rouge">VoxelWorld.cpp:206 Shutdown</code> 先让复制端点停工，再销毁观察者，最后关闭区块提供者。复制端点借用了观察者，观察者离开时又要通过提供者撤销票据。倒过来关闭，后面的清理就会找不到所依赖的对象。</p>
+
+<p><strong>等待完成也分两种语义。</strong> <code class="language-plaintext highlighter-rouge">MiniBlock2/World/ChunkMap.cpp:150 SaveAllChunks</code> 在 <code class="language-plaintext highlighter-rouge">flush = true</code> 时会等同步任务，但返回值没有纳入所有后台编码和写入错误。要核对权威世界的保存结果，可以从 <code class="language-plaintext highlighter-rouge">SaveWorldAndWait</code> 追到 <code class="language-plaintext highlighter-rouge">MiniBlock2/World/ChunkMap.cpp:180 SaveAllChunksAndWait</code>。它检查入队结果、同步结果和等待期间的失败计数变化。通过同步与失败计数检查后，才清除这批已受理区块的脏标记。</p>
+
+<p><strong>卸载返回失败，原对象却已经不存在。</strong> <code class="language-plaintext highlighter-rouge">VoxelWorldMgr.cpp:646 UnloadWorld</code> 中，若释放同步世界的步骤失败，会提前返回。若已经进入权威世界的区域刷新阶段，刷新失败只会记下失败结果，后续仍移除映射并销毁对象。应用收到 <code class="language-plaintext highlighter-rouge">false</code> 后直接拿旧指针重试，就混淆了这两个出口。</p>
+
+<p>工程里的 <code class="language-plaintext highlighter-rouge">VoxelWorldUnloadRegionFlushFailureTests.cpp:158 UnloadWorldTearsDownTheWorldWhenRegionFlushFails</code> 构造了不可写的世界，同时断言卸载返回失败、旧世界查找为空、归档键已移除。这是测试代码表达的预期，本次没有运行引擎测试程序。</p>
+
+<h3 id="62-用开窗补墙与重启定位首次分歧">6.2 用开窗、补墙与重启定位首次分歧</h3>
+
+<p>同一堵墙上再选一个内部位置 <code class="language-plaintext highlighter-rouge">(8, 8, 8)</code>，与边界 P 做对照。保持光源、方块类型和相机条件一致。记录世界实例、区块、段高和格子索引，再把操作序号、区块复制版本、碰撞内容版本和存档写入版本分栏记录。这四个编号各有用途，数值相同也不代表同一次更新。</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>操作</th>
+      <th>预期结果</th>
+      <th>首次出现差异时查哪里</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>在第 200 步开始挖掘</td>
+      <td>成功回执出现，石头仍在</td>
+      <td>查看回执对应的是开始还是完成</td>
+    </tr>
+    <tr>
+      <td>第 225 步完成，停在窗边</td>
+      <td>P 为空气，Q 仍是石头且左侧面可见</td>
+      <td>先读双方 P，再查 B 的更新范围和邻域快照</td>
+    </tr>
+    <tr>
+      <td>固定相机，等 P 变成空气后再安装 B</td>
+      <td>B 编译并上传后，无需再移动相机就能看见 Q 的左侧面</td>
+      <td>查装入时的整列标记，以及 B 首次编译读到的 P</td>
+    </tr>
+    <tr>
+      <td>开窗后立刻补墙</td>
+      <td>旧的开窗碰撞不能覆盖新墙</td>
+      <td>对齐请求代次、内容版本和安装结果</td>
+    </tr>
+    <tr>
+      <td>再开窗，走远折返</td>
+      <td>窗仍在</td>
+      <td>记录是否取回待卸载对象或读到内存快照</td>
+    </tr>
+    <tr>
+      <td>确认保存结果，退出进程并打开同一归档</td>
+      <td>P 仍为空气，Q 仍为石头</td>
+      <td>查入队、编码、区域写入与本次读档结果</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>现在能分别解释开头的三个现象了。开始回执只确认这次挖掘已登记。窗沿漏面要看相邻段是否读到了新的 P。重启后窗户消失要沿着持久化路径找证据，快速折返只能证明那次取回的数据正确。</p>
+
+<h2 id="7-多人同时开窗工作量怎样增长">7. 多人同时开窗，工作量怎样增长</h2>
+
+<p>把墙延长，让三位远端玩家都能看见它。先让他们走近，再同时拆墙，最后一起离开。走近时要算视野里有多少区块，拆墙时要算每批改了多少个不同位置，离开时还要看后台积压了多少数据。下面的数字从代码和假设条件推算，实测时需要分别采集这三段过程。</p>
+
+<h3 id="71-视距翻倍加载和发送范围扩大多少">7.1 视距翻倍，加载和发送范围扩大多少</h3>
+
+<p><code class="language-plaintext highlighter-rouge">MiniBlock2/Core/MiniBlockCommon.h:821 IsChunkInRange</code> 对 X、Z 分别做闭区间判断。设发送半径为 <code class="language-plaintext highlighter-rouge">r</code> 个区块，预加载余量为 <code class="language-plaintext highlighter-rouge">m</code>。假定视野没有被地图边界或配置上限裁掉，发送范围内有 <code class="language-plaintext highlighter-rouge">(2r + 1)²</code> 个坐标，加载范围内有 <code class="language-plaintext highlighter-rouge">[2(r + m) + 1]²</code> 个。这里数的是观察者提出的需求，生成依赖、其他票据和待卸载对象还会影响实际驻留量。</p>
+
+<table>
+  <thead>
+    <tr>
+      <th style="text-align: right">r</th>
+      <th style="text-align: right">m</th>
+      <th style="text-align: right">发送区块数</th>
+      <th style="text-align: right">加载区块数</th>
+      <th style="text-align: right">额外预取</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td style="text-align: right">4</td>
+      <td style="text-align: right">1</td>
+      <td style="text-align: right">9² = 81</td>
+      <td style="text-align: right">11² = 121</td>
+      <td style="text-align: right">40</td>
+    </tr>
+    <tr>
+      <td style="text-align: right">8</td>
+      <td style="text-align: right">1</td>
+      <td style="text-align: right">17² = 289</td>
+      <td style="text-align: right">19² = 361</td>
+      <td style="text-align: right">72</td>
+    </tr>
+  </tbody>
+</table>
+
+<p><strong>沿 X 方向走过一个区块，为什么要检查 306 个坐标，却只新增 17 个？</strong> 以表中第二行为例。<code class="language-plaintext highlighter-rouge">VoxelWorldChunkViewer.cpp:156 ApplySendView</code> 调用 <code class="language-plaintext highlighter-rouge">ChunkTrackingView.h:102 Difference</code>。两个方形相交，代码扫描并集的包围盒，共 <code class="language-plaintext highlighter-rouge">18 × 17 = 306</code> 个坐标。实际进入发送范围的只有最前面一列 17 个，后面也只离开 17 个。留在同一区块且范围没变时，<code class="language-plaintext highlighter-rouge">UpdateView</code> 提前返回。</p>
+
+<p>三位玩家站在同一区块时，三份加载范围的并集仍是 361 个坐标。三人分散到互不重叠的区域，并集变为 <code class="language-plaintext highlighter-rouge">3 × 361 = 1,083</code> 个。若每个区块恰有 8 个段使用 4 位索引，只算第 1.2 节的索引数组，两种情况约占 <code class="language-plaintext highlighter-rouge">361 × 8 × 2 KiB ≈ 5.64 MiB</code> 和 <code class="language-plaintext highlighter-rouge">16.92 MiB</code>。调色板、光照、实例、网格、碰撞和写时复制保留的旧表都要另算。</p>
+
+<p>玩家聚在一起，服务器可以共用地形数据，却仍要维护三份发送进度。假设三个客户端都需要同一列 17 个新坐标，就会触发 51 次进入发送视野的回调。每个客户端实际需要多少字节，还取决于已有基线和缓存。</p>
+
+<h3 id="72-同样挖掉-144-格为什么跨区块反而能发增量">7.2 同样挖掉 144 格，为什么跨区块反而能发增量</h3>
+
+<p>从同一堵还没挖过的石墙开始，分别在两个位置开一扇 12 × 12 的窗。每次先恢复原始存档，墙面固定在 <code class="language-plaintext highlighter-rouge">z = 8</code>，洞口从 <code class="language-plaintext highlighter-rouge">y = 2</code> 到 <code class="language-plaintext highlighter-rouge">13</code>。假设两侧都已装好，观察者已有两侧的基线，所有修改都在<strong>相邻两次收集之间</strong>完成。只改普通石头，没有实例、群系等要求完整快照的额外变化，发送队列有余量。</p>
+
+<figure style="max-width:610px;margin:1.5em auto">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 528 268" width="100%" role="img" aria-label="正视石墙，虚线代表区块边界。左图的十二乘十二窗口全部在 A 内，共修改一百四十四格。右图把窗口右移八格，A 和 B 各修改七十二格。">
+  <rect width="528" height="268" rx="12" fill="#f5f7fa" />
+  <defs>
+    <pattern id="window-grid" width="10" height="10" patternUnits="userSpaceOnUse">
+      <path d="M0 10V0h10" stroke="#fff" fill="none" stroke-width="1.4" />
+    </pattern>
+  </defs>
+  <g font-family="sans-serif" text-anchor="middle" font-size="19" fill="#22374b">
+    <text x="132" y="31" font-weight="bold">整扇窗在 A 内</text>
+    <text x="396" y="31" font-weight="bold">同一扇窗右移 8 格</text>
+    <g transform="translate(12 50)">
+      <rect width="240" height="160" fill="#d8e4ee" />
+      <rect x="20" y="20" width="120" height="120" fill="#ffcc91" />
+      <rect width="240" height="160" fill="url(#window-grid)" />
+      <path d="M160 -6v172" stroke="#324c66" stroke-width="2.5" stroke-dasharray="6 4" />
+      <rect x="39" y="62" width="82" height="36" rx="6" fill="#834011" />
+      <text x="80" y="87" fill="#fff">144 格</text>
+    </g>
+    <g transform="translate(276 50)">
+      <rect width="240" height="160" fill="#d8e4ee" />
+      <rect x="100" y="20" width="120" height="120" fill="#88d2c4" />
+      <rect width="240" height="160" fill="url(#window-grid)" />
+      <path d="M160 -6v172" stroke="#324c66" stroke-width="2.5" stroke-dasharray="6 4" />
+      <rect x="104" y="62" width="52" height="36" rx="6" fill="#075f58" />
+      <rect x="164" y="62" width="52" height="36" rx="6" fill="#075f58" />
+      <text x="130" y="87" fill="#fff">72</text><text x="190" y="87" fill="#fff">72</text>
+    </g>
+    <text x="132" y="245" fill="#834011">A 超出增量上限</text>
+    <text x="396" y="245" fill="#075f58">A、B 各发一份增量</text>
+  </g>
+</svg>
+</figure>
+
+<p>图中虚线是 A、B 的边界。先算直接影响的网格段，再按区块数一遍变更位置。</p>
 
 <ol>
-  <li><strong>开窗后停住。</strong> 记录两侧方块状态、收到更新的 Section、首次正确画面和物理射线结果。只有边界处漏面，先查相邻段标记与构建网格时读到的邻居数据。</li>
-  <li><strong>开窗后立即补墙。</strong> 让远端玩家同时观察，记录碰撞任务的版本和远端区块基线。若两边方块值已相同，画面或碰撞仍有差异，就继续查对应的结果安装过程。</li>
-  <li><strong>离开后折返，再重启读档。</strong> 比较两次取得的数据来源。折返正常、重启后恢复旧墙时，重点检查快照受理、编码、实际写入和归档身份。</li>
+  <li><strong>左图，X 从 2 到 13。</strong> 外扩一格仍在 A 的同一段，直接涉及 1 个段。A 内有 144 个不同位置，登记第 129 个时变更集溢出。服务端无法沿用这批增量，已建立基线的接收方会重新获取 A。</li>
+  <li><strong>右图，X 从 10 到 21。</strong> 窗口跨过了 P 和 Q，这次两格都挖掉。直接涉及 2 个段，A、B 各改 <code class="language-plaintext highlighter-rouge">6 × 12 = 72</code> 格，能分别编码成两条批量增量。</li>
 </ol>
 
-<p>这三次对照用同一组格子，分别检查空间依赖、异步时序和持久化。排查时，我会用<strong>世界、坐标和修改版本</strong>把几条日志对齐，再找出第一个读到错误值的系统。</p>
+<p>门槛来自 <code class="language-plaintext highlighter-rouge">MiniBlock2/World/ChunkChangeSet.h:55 Record</code>。每个区块按段号和局部索引去重，上限为 128 个位置。反复开窗补墙 129 次，如果只动 P 且中间没有收集，仍然只占一个位置。服务端在 <code class="language-plaintext highlighter-rouge">VoxelWorldReplicationServer.cpp:899 QueueChunkDelta</code> 中按位置读取最终状态。变更集溢出时，这个函数返回失败，同文件第 1038 行对已初始化的接收方安排重新获取。</p>
 
-<p>回到最初的窗沿，右边的石头只需要多画一个面。这个面要和谁共用缓冲，更新时需要重建几层，又会多出多少绘制提交？下一篇<a href="/2026/12/16/terrain-mesh-batching/">方块地形合批与局部重建</a>从两层楼的顶点和索引继续展开。</p>
+<p>批量增量每项用 2 字节存段号、2 字节存局部索引、4 字节存状态编号（<code class="language-plaintext highlighter-rouge">VoxelWorldPacketCodec.cpp:136 EncodeChunkChanges</code>）。右图每位玩家的条目载荷为 <code class="language-plaintext highlighter-rouge">2 × 72 × 8 = 1,152</code> 字节。三位玩家每秒各收到 10 批这样的拆建变化，合计 <code class="language-plaintext highlighter-rouge">3 × 10 × 1,152 = 34,560</code> 字节/秒，约 33.75 KiB/s。消息头、回执和重传另计。左图要测重新获取时的缓存命中和实际传输量，才能比较两种布局的总带宽。</p>
+
+<p><strong>窗口挪了八格，网格更新范围变大了，网络却从重新获取变成了两份增量。</strong> 评估批量编辑时，要同时看变更在空间上怎么分布，以及系统多久收集一次。</p>
+
+<h3 id="73-连续拆墙时哪条队列先积压">7.3 连续拆墙时，哪条队列先积压</h3>
+
+<p>玩家沿着墙连续拆建，窗沿越来越晚才出现。先固定相机、停止编辑，观察队首等了多久、队列能否排空。以不合并、不丢弃的上传队列为例，如果连续 10 次更新每次入队 24 项、取出 20 项，仅这段时间就净增了 <code class="language-plaintext highlighter-rouge">10 × (24 − 20) = 40</code> 项。</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>路径</th>
+      <th>常规更新中的限制</th>
+      <th>要分开记录的量</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>网格</td>
+      <td>最多取 20 个视图段待编译，另取最多 20 个上传项</td>
+      <td>去重后的脏段数、实际编译段数、上传项数和字节数</td>
+    </tr>
+    <tr>
+      <td>碰撞</td>
+      <td>启动最多 8 个构建，在途最多 8 个，处理最多 4 个结果，配置可进一步降低</td>
+      <td>等待数、在途数、完成积压、过期数和安装数</td>
+    </tr>
+    <tr>
+      <td>存档</td>
+      <td>并行编码，按坐标合并待写项，由同一 I/O 线程串行写入</td>
+      <td>快照字节数、编码耗时、待写坐标数、重试和刷新耗时</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>网格的两个 20 来自 <code class="language-plaintext highlighter-rouge">MiniBlockCommon.cpp:36</code>。第一个限制 <code class="language-plaintext highlighter-rouge">BlockWorldRenderer.cpp:736 ProcessViewSectionToCompile</code> 取出的 <code class="language-plaintext highlighter-rouge">ViewSection</code> 数，第二个限制第 783 行消费的 <code class="language-plaintext highlighter-rouge">RenderSection</code> 数。同一区块的多个段可以进入同一份编译工作。假设上传队列已有 45 项，之后没有新项，每次都用满可用额度，就要分 <code class="language-plaintext highlighter-rouge">20 + 20 + 5</code> 三次处理。强制排空路径另算。若手里只有“45 个脏段”这个计数，还缺少实际上传项数和任务完成时刻，无法预测第几帧能看见窗。</p>
+
+<p>碰撞上限见 <code class="language-plaintext highlighter-rouge">TerrainPhysicsSystem.cpp:61</code>、<code class="language-plaintext highlighter-rouge">StartBuilds</code> 和 <code class="language-plaintext highlighter-rouge">Tick</code>。假设更新开始前已有 8 个在途任务，结果全在完成队列里。系统先尝试启动任务，此时在途名额仍满。随后最多处理 4 个结果，释放的名额要等下次更新才能用。过期结果也占处理额度。连续开窗、补墙时，后台很忙，真正装进场景的新形状却可能很少。</p>
+
+<p>存档可以用两个动作做对照。反复改同一扇窗并多次保存，待写记录若能合并，写入次数会少于编码次数。沿路在不同区块各开一扇窗再保存，坐标不同，合并帮不上忙。若停止编辑后待写字节仍长时间不降，就查写入耗时和失败重试。</p>
+
+<h3 id="74-怎样在延迟内存与恢复成本之间取舍">7.4 怎样在延迟、内存与恢复成本之间取舍</h3>
+
+<p>如果窗沿迟迟没出现，应该给后台更多任务，还是让主线程每帧多上传几份网格？先找出时间花在哪里，再比较收益和代价。</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>设计选择</th>
+      <th>受益的场景</th>
+      <th>代价与判断依据</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>提前加载一圈，或进入发送范围再加载</td>
+      <td>玩家快速接近墙，预取能让读档和生成提早开始</td>
+      <td>多占驻留内存。若 B 早已可查，扩大范围解决不了上传排队</td>
+    </tr>
+    <tr>
+      <td>写时复制，或等待旧读者结束</td>
+      <td>后台还在读旧墙时，主线程就能补墙</td>
+      <td>新旧表可能同时存活。内存吃紧时，先检查旧快照持有时间</td>
+    </tr>
+    <tr>
+      <td>分批更新，或一次排空</td>
+      <td>集中拆墙时，分批能把主线程工作分摊到多帧</td>
+      <td>窗沿可能晚出现。单份网格很大时，还要看实际耗时和字节数</td>
+    </tr>
+    <tr>
+      <td>发送增量，或重新获取区块</td>
+      <td>稀疏修改只需传位置和新状态</td>
+      <td>要维护每位玩家的基线。频繁溢出时，比较重新获取的流量与分批发送的等待时间</td>
+    </tr>
+    <tr>
+      <td>异步保存，或等待刷新</td>
+      <td>异步保存期间可以继续编辑</td>
+      <td>集中等待可能拉长退出时间。显示“已保存”前要核对同步结果和失败计数</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>实际复验时，用相同设备、构建、存档和移动路线，一次只改一项条件。分别在只有一位远端玩家、三位远端玩家同时在线时重复开窗，再单独改变视距、窗的位置或每批编辑量。预热后的编辑和首次读档分开统计，保留超时和失败样本。</p>
+
+<ol>
+  <li><strong>玩家等了多久。</strong> 在发起端用同一时钟，分别记录发出完成请求到收到回执、首次看见正确窗沿、射线首次穿过洞口的延迟。报告中位数和第 95 百分位。跨端用操作序号、区块坐标和版本关联，避免直接相减未校准的两台机器时钟。</li>
+  <li><strong>时间花在哪里。</strong> 在各端分别记录入队、开始、完成和应用时刻，拆开排队与执行。同步看主线程帧时间、后台任务耗时、GPU 帧时间、内存峰值、实际发送字节和存档刷新耗时。可以并行的工作按时间线找出影响结果的等待点。</li>
+  <li><strong>优化有没有改变结果。</strong> 诊断上传积压时，只提高上传额度做对照。若积压下降、窗沿更早出现，同时帧时间仍满足目标，再保留改动。若 B 首次编译读到的 P 仍是石头，就回到第 4、5 节查快照和基线。最后照第 6.2 节补墙、重开窗并重启读档，确认画面、碰撞和存档都跟上了最后一次写入。</li>
+</ol>
+
+<p>回到最初只挖掉 P 的那扇窗。Q 新露出的面要写到哪里，和谁共用缓冲，拆掉最后一块砖又怎样清掉旧阴影？下一篇<a href="/2026/12/16/terrain-mesh-batching/">方块地形合批与局部重建</a>从两层楼的顶点与索引继续展开。</p>

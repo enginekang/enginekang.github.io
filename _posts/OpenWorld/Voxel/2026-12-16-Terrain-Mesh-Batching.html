@@ -15,72 +15,167 @@ tags:
   - "Draw Call"
   - "性能优化"
 ---
-<p>两层楼的墙砖用了同一张贴图，也写进了同一份顶点缓冲。抓帧时，楼上和楼下仍然分两次画。合批生效了吗？</p>
+<p>楼上和楼下的墙砖用同一张贴图，顶点也进了同一个缓冲。抓帧时仍能看到两次绘制。合批生效了吗？</p>
 
-<p>先把相机移到只能看见楼下的位置，再拆掉楼上最后一块砖。理想的结果是，楼下依然可见，楼上停止提交，原来那块砖的阴影也消失。要做对这三件事，渲染器必须知道共享缓冲里的哪一段属于楼上。</p>
+<p>把相机移到只能看见楼下的位置，再拆掉楼上最后一块砖。楼下得继续显示，楼上的砖和阴影都得消失。<strong>一份缓冲可以装两层楼的几何，渲染器仍需要知道每层从哪儿开始、画多少、覆盖哪片空间。</strong> 下面用八个顶点算出答案，再给墙上装一盏带镂空挂钩的灯，看看哪些工作能合起来做。</p>
 
-<p><strong>合批的关键在于决定哪些数据可以共享，以及共享之后还要保留多少独立控制。</strong> 下面按 2026 年 12 月可查的迷你世界代码，分析 MiniBlock 怎样按列构建网格，以及 UGC 建筑的静态部件怎样并入地形。最后单独对照 MiniBlock2 的一条剔除规则。两代实现各有自己的调度路径。</p>
+<p><strong>目录</strong></p>
 
-<h2 id="1-先算清楚哪些工作可以省">1. 先算清楚，哪些工作可以省</h2>
+<!-- toc:begin -->
+<ul>
+  <li><a href="#1-两层楼共用网格后还要画几次">1. 两层楼共用网格后还要画几次</a>
+    <ul>
+      <li><a href="#11-去掉两张内面能省几次提交">1.1 去掉两张内面能省几次提交</a></li>
+      <li><a href="#12-从按列编译到按层绘制">1.2 从按列编译到按层绘制</a></li>
+    </ul>
+  </li>
+  <li><a href="#2-楼上的第一个索引为什么是四">2. 楼上的第一个索引为什么是四</a>
+    <ul>
+      <li><a href="#21-两个四边形怎样写进同一份缓冲">2.1 两个四边形怎样写进同一份缓冲</a></li>
+      <li><a href="#22-顶点基址索引偏移与包围盒怎样配合">2.2 顶点基址、索引偏移与包围盒怎样配合</a></li>
+    </ul>
+  </li>
+  <li><a href="#3-同一张纹理为何仍要拆批">3. 同一张纹理为何仍要拆批</a>
+    <ul>
+      <li><a href="#31-材质匹配顶点容量和透明顺序">3.1 材质匹配、顶点容量和透明顺序</a></li>
+      <li><a href="#32-动态参数如何跟随各自的绘制范围">3.2 动态参数如何跟随各自的绘制范围</a></li>
+    </ul>
+  </li>
+  <li><a href="#4-静态木牌和长灯怎样并入地形">4. 静态木牌和长灯怎样并入地形</a>
+    <ul>
+      <li><a href="#41-挂点与模型条件怎样决定对象归属">4.1 挂点与模型条件怎样决定对象归属</a></li>
+      <li><a href="#42-主线程交出快照后如何变换顶点">4.2 主线程交出快照后如何变换顶点</a></li>
+      <li><a href="#43-灯身正常而灯钩消失时先查哪条材质路径">4.3 灯身正常而灯钩消失时先查哪条材质路径</a></li>
+    </ul>
+  </li>
+  <li><a href="#5-拆掉楼上最后一块砖后谁清理旧网格">5. 拆掉楼上最后一块砖后谁清理旧网格</a>
+    <ul>
+      <li><a href="#51-一格改动会标记几个段实际编译几层">5.1 一格改动会标记几个段，实际编译几层</a></li>
+      <li><a href="#52-空层空列和切换挂点怎样处理旧数据">5.2 空层、空列和切换挂点怎样处理旧数据</a></li>
+    </ul>
+  </li>
+  <li><a href="#6-合批收益怎样随视距和编辑频率变化">6. 合批收益怎样随视距和编辑频率变化</a>
+    <ul>
+      <li><a href="#61-miniblock2-怎样合并屏幕尺寸剔除条件">6.1 MiniBlock2 怎样合并屏幕尺寸剔除条件</a></li>
+      <li><a href="#62-对照抓帧和重建耗时估算回本帧数">6.2 对照抓帧和重建耗时估算回本帧数</a>
+<!-- toc:end --></li>
+    </ul>
+  </li>
+</ul>
 
-<p>把两个不透明的完整立方体紧贴在一起，假设它们周围全是空气。直接画两个立方体要发出 12 个四边形。检查相邻格后，中间两张相互遮挡的面都可以省掉，剩 10 个。如果顶点属性和纹理映射允许，还可以把相邻的共面矩形拼成更大的矩形，理想情况下只剩长方体的 6 个面。</p>
+<h2 id="1-两层楼共用网格后还要画几次">1. 两层楼共用网格后还要画几次</h2>
 
-<p>12、10 和 6 说的都是面数。哪怕还保留着 10 个面，同一个材质也可能一次就画完。反过来，只剩 6 个面，玻璃和石材仍可能需要分别提交。这里的 6 个面是几何推演，下面的合批路径无需假设实现了贪心网格合并。</p>
+<p>假设楼下和楼上都在一个水平区块里，楼下位于第 0 段，楼上位于第 1 段。为了把每次变化算清楚，让两层楼恰好沿 16 格高的 Section 边界分开。引擎只认识区块和段，现实中的楼层可以跨段。</p>
+
+<p>前五节依据 2026 年 12 月 16 日核对的 <code class="language-plaintext highlighter-rouge">MiniBlock</code> 和 <code class="language-plaintext highlighter-rouge">SandboxGame</code> 客户端实现。第六节单独对照 <code class="language-plaintext highlighter-rouge">MiniBlock2</code> 的剔除策略。两条路径的调度器和材质实现各自独立。</p>
+
+<h3 id="11-去掉两张内面能省几次提交">1.1 去掉两张内面能省几次提交</h3>
+
+<p>先把楼上、楼下各简化成一个不透明实心立方体。上下紧贴，其余方向都是空气。</p>
 
 <table>
   <thead>
     <tr>
-      <th>优化发生在哪一层</th>
-      <th>省下什么</th>
-      <th>从哪里验证</th>
+      <th>做法</th>
+      <th style="text-align: right">发出的四边形</th>
+      <th>两个物体共享材质时，能直接推算提交次数吗</th>
     </tr>
   </thead>
   <tbody>
     <tr>
-      <td>邻面剔除</td>
-      <td>被相邻实心方块挡住的面</td>
-      <td>发射面数、顶点数和索引数</td>
+      <td>每个立方体画六面</td>
+      <td style="text-align: right">12</td>
+      <td>还要知道几何怎么分组</td>
     </tr>
     <tr>
-      <td>材质分组</td>
-      <td>兼容几何之间的部分状态切换和提交</td>
-      <td>子网格、材质实例和绘制状态</td>
+      <td>去掉接触的两个面</td>
+      <td style="text-align: right">10</td>
+      <td>仍要看是否保留独立绘制范围</td>
     </tr>
     <tr>
-      <td>共享几何缓冲</td>
-      <td>每层单独创建和维护缓冲的部分开销</td>
-      <td>缓冲对象、上传次数与总字节数</td>
-    </tr>
-    <tr>
-      <td>静态部件并入地形</td>
-      <td>部分独立场景对象的管理和绘制工作</td>
-      <td>场景对象数、逐 Pass 提交和 CPU 时间</td>
+      <td>再拼接共面矩形</td>
+      <td style="text-align: right">6</td>
+      <td>取决于纹理、顶点属性和剔除边界是否允许拼接</td>
     </tr>
   </tbody>
 </table>
 
-<p>普通地形方块在生成网格时就会按材质寻找目标子网格。要判断后来的改动省了多少，先找出过去确实独立存在的对象。用整张地图的方块数作为原始 Draw Call 数，会严重高估收益。</p>
+<p>最后一行是几何推演。长方体外表面确实只需要六个矩形，但一旦把跨楼层的侧面拼成一个矩形，就不能仅靠跳过楼上的索引范围裁掉它的上半截。为保留按层剔除的能力，接受更多几何有时很合理。</p>
 
-<h2 id="2-按列组织缓冲按层保留绘制范围">2. 按列组织缓冲，按层保留绘制范围</h2>
+<p>现在给出可算的绘制条件。一个主视图、一个不透明 Pass、每层各有一个独立范围、两个范围都可见，且后端没有再合并。此时可以观察到两次绘制。楼上被剔除后，只剩一次。若阴影视图还看得到楼上，阴影仍有自己的提交。<strong>面数、缓冲对象数和每个 Pass 的绘制次数需要分别统计。</strong></p>
 
-<p>一个 Chunk 对应水平面上的一列，往上每 16 格切出一个 <code class="language-plaintext highlighter-rouge">16 × 16 × 16</code> 的 Section。下面让楼下和楼上恰好分属两个 Section，实际建筑的自然楼层未必和这个边界重合。</p>
+<h3 id="12-从按列编译到按层绘制">1.2 从按列编译到按层绘制</h3>
 
-<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>需要更新的 Section → 按 Chunk 坐标合并构建请求
-  → 选择这次参加构建的高度层
-  → 后台依次生成各层几何
-      ├─ 找到兼容的 SectionSubMesh
-      ├─ 在有容量的 MeshInfo 内追加顶点和索引
-      └─ 每层结束，记录本层新增的范围和包围盒
-  → 上传共享缓冲
-  → 按地形组、Section 和绘制范围组织图元
-  → 各视图分别剔除、提交
+<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>主线程    一格改变 → 找到受影响的段 → 按 Chunk 坐标聚合请求
+                            ↓ 选出这一列参加构建的高度层
+后台任务  逐层取共享数据 → 按材质选子网格 → 追加顶点和索引
+                            ↓ 每层结束登记新增范围和包围盒
+上传队列  交回 RenderSection 和场景编号
+                            ↓ 更新缓冲，按地形组和段索引建立图元
+各个视图  计算可见性 → 提交各自看得见的范围
 </code></pre></div></div>
 
-<p><code class="language-plaintext highlighter-rouge">SectionMesh</code> 管理一组子网格。<code class="language-plaintext highlighter-rouge">SectionSubMesh</code> 管理相容的材质状态，下面可以挂多份 <code class="language-plaintext highlighter-rouge">MeshInfo</code>。一份 <code class="language-plaintext highlighter-rouge">MeshInfo</code> 才对应这里讨论的顶点与索引集合。层与缓冲之间靠一张范围表关联，一个 Section 用了三种材质，就可能有多条记录。</p>
+<p><code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/MiniCraftRenderer.cpp:387 AddToCompileMeshQueue</code> 在视图段上标记工作，将区块坐标和世界放入待编译集合。<code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/MiniCraftRenderer.cpp:825 ProcessChunkToCompiled</code> 取出这个坐标，从列的入口调用 <code class="language-plaintext highlighter-rouge">BeginCompileChunk</code>。同一列接连改了两层，已经可以在这里共用一次处理机会。</p>
 
-<h3 id="用两个四边形走一遍">用两个四边形走一遍</h3>
+<p>后台的 <code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/ViewSection.cpp:87 AsyncCompileChunkCallback</code> 遍历各层，把同一组普通和远景网格交给不同高度的构建上下文。每层完成后登记范围、释放该层共享数据，整列完成后才进入上传队列。</p>
 
-<p>每层只留一个四边形。两者用同一份材质，输入时都用四个局部顶点，索引都是 <code class="language-plaintext highlighter-rouge">0, 1, 2, 0, 2, 3</code>。楼下先写，楼上后写。</p>
+<table>
+  <thead>
+    <tr>
+      <th>对象</th>
+      <th>持有的内容</th>
+      <th>何时交接或清理</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">ViewSection</code></td>
+      <td>视图中的高度层、编译标记</td>
+      <td>安排任务时取得区块与段的共享数据</td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">RenderSection</code></td>
+      <td>这一列的普通和远景渲染器</td>
+      <td>调度时增加引用，上传队列消费后释放对应引用</td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">SectionMesh → SectionSubMesh</code></td>
+      <td>网格集合与材质分组</td>
+      <td>生成几何时查找兼容分组</td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">MeshInfo</code></td>
+      <td>一份顶点集合与索引集合</td>
+      <td>追加几何，容量不足时另找一份</td>
+    </tr>
+    <tr>
+      <td>绘制范围</td>
+      <td>段号、子网格号、缓冲编号、起点、数量、包围盒</td>
+      <td>上传时拆成各层图元，下一轮按新结果替换</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>最后看 <code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/MiniCraftRenderer.cpp:856 EndCompileRenderSections</code>。它从队列里取出对象，确定目标场景，调用 <code class="language-plaintext highlighter-rouge">EndCompileMesh</code> 后才释放引用。后台耗时短而编辑到可见仍然很慢时，可以分别记录任务完成、上传出队和首帧显示的时间。</p>
+
+<h2 id="2-楼上的第一个索引为什么是四">2. 楼上的第一个索引为什么是四</h2>
+
+<p>只取两块墙朝向相机的外侧面。每层贡献一个四边形，四个顶点、两个三角形，共六项索引。两层都能使用同一个 <code class="language-plaintext highlighter-rouge">MeshInfo</code>，初始缓冲为空。</p>
+
+<h3 id="21-两个四边形怎样写进同一份缓冲">2.1 两个四边形怎样写进同一份缓冲</h3>
+
+<p>两个四边形在各自的模型空间里都使用 <code class="language-plaintext highlighter-rouge">0, 1, 2, 0, 2, 3</code>。如果原样拼接两组索引，第二组六项还会引用楼下的四个顶点。楼上写进来的四个顶点就永远不会被访问。</p>
+
+<p><code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/SectionMesh.cpp:343 AddTriangleListInternal</code> 在写入前记下原有顶点数和索引数。下面的伪代码中，<code class="language-plaintext highlighter-rouge">V</code> 和 <code class="language-plaintext highlighter-rouge">I</code> 都以元素为单位。</p>
+
+<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>V = 追加前的顶点数
+I = 追加前的索引数
+把本次顶点写到顶点缓冲的 V 处
+对输入索引数组的每个位置 j
+    索引缓冲[I + j] = V + 输入索引[j]
+</code></pre></div></div>
+
+<p>楼下写入前 <code class="language-plaintext highlighter-rouge">V = 0</code>。轮到楼上，<code class="language-plaintext highlighter-rouge">V = 4</code>、<code class="language-plaintext highlighter-rouge">I = 6</code>，第一个三角形变成 <code class="language-plaintext highlighter-rouge">4, 5, 6</code>，第二个变成 <code class="language-plaintext highlighter-rouge">4, 6, 7</code>。</p>
 
 <figure style="max-width:560px;margin:1.5em auto">
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 246" width="100%" role="img" aria-label="共享顶点缓冲中的 0 到 3 属于楼下，4 到 7 属于楼上。共享索引缓冲的前六项引用楼下，后六项从字节偏移 12 开始引用楼上。">
@@ -106,105 +201,210 @@ tags:
 </svg>
 </figure>
 
-<p><code class="language-plaintext highlighter-rouge">SectionSubMesh::AddTriangleListInternal</code> 在追加时，给传入的每个索引加上这份缓冲已有的顶点数。写楼上时已经有 4 个顶点，所以楼上的索引变成 <code class="language-plaintext highlighter-rouge">4, 5, 6, 4, 6, 7</code>。</p>
-
-<p>每层构建结束，<code class="language-plaintext highlighter-rouge">OnBuildSectionMeshFinish</code> 对普通几何取累计数量之差。</p>
+<p>普通材质按累计数量的差值找回各层贡献。<code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/SectionMeshRenderer.cpp:198 OnBuildSectionMeshFinish</code> 以子网格和缓冲为单位保存上一次层结束时的计数。两层之间就算有别的材质插入，也应当从当前这份缓冲自己的上次计数开始算。</p>
 
 <table>
   <thead>
     <tr>
-      <th>范围</th>
-      <th style="text-align: right">顶点起点</th>
-      <th style="text-align: right">新增顶点</th>
-      <th style="text-align: right">索引起点</th>
-      <th style="text-align: right">新增索引</th>
-      <th style="text-align: right">索引缓冲字节偏移</th>
+      <th>层</th>
+      <th>顶点起点与新增数</th>
+      <th>索引起点与新增数</th>
+      <th style="text-align: right">16 位索引的起始字节</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>楼下</td>
+      <td>0，新增 4</td>
+      <td>0，新增 6</td>
+      <td style="text-align: right">0</td>
+    </tr>
+    <tr>
+      <td>楼上</td>
+      <td>4，新增 8 − 4 = 4</td>
+      <td>6，新增 12 − 6 = 6</td>
+      <td style="text-align: right">6 × 2 = 12</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3 id="22-顶点基址索引偏移与包围盒怎样配合">2.2 顶点基址、索引偏移与包围盒怎样配合</h3>
+
+<p>只画楼上时，抓帧可以核对三个数。顶点基址为 0，索引起始字节为 12，索引数为 6。<code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/SectionSubMeshRenderObject.cpp:103 InnerAddDrawMeshPrimitives</code> 以 <code class="language-plaintext highlighter-rouge">indexOffset × sizeof(UInt16)</code> 建立索引范围，顶点偏移传入零。</p>
+
+<p>从第 12 字节读到的索引已经是 4，所以第一个顶点地址是 <code class="language-plaintext highlighter-rouge">顶点缓冲起点 + 4 × 顶点步长</code>。若又把顶点起点移到 4，就会读取顶点 8。这份网格只有 0 到 7，第一次取数便越界。若把索引起点 6 误当字节数，则会从下标 3 开始读，楼下的第二个三角形也会被带进来。</p>
+
+<p>还得回答另一个问题，渲染器为什么知道楼上已经出了视野？每层开始前，<code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/SectionMesh.cpp:842 SetAutoCalculate</code> 重置包围盒统计，之前追加的顶点和索引仍在。每层结束时，把这一层的包围盒存入绘制范围。假设楼下高度在 0 到 4，楼上在 16 到 20。若楼上的包围盒误用了累计高度 0 到 20，镜头只看地面时也很难剔除楼上。</p>
+
+<p>最终 <code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/SectionMeshRenderer.cpp:436 UploadMeshByChunk</code> 上传共享数据，再用地形组和段索引取得渲染对象，逐个添加图元。抓帧时既能看到两层绑定同一份缓冲，也能看到不同的索引区间。两个观察结果完全相容。</p>
+
+<h2 id="3-同一张纹理为何仍要拆批">3. 同一张纹理为何仍要拆批</h2>
+
+<p>把两面墙的纹理都设成砖纹，再把楼上一层的投影关掉。纹理、顶点格式、网格形状都没变，但抓帧里出现了两个子网格。要解释这一步，先看渲染器怎样查找已有子网格，再看它怎样选择实际写入的缓冲。</p>
+
+<h3 id="31-材质匹配顶点容量和透明顺序">3.1 材质匹配、顶点容量和透明顺序</h3>
+
+<p><code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/SectionMesh.cpp:719 GetOrCreateSubMesh</code> 先根据材质编号选择是否走纹理打包路径。可以进入同一图集或纹理数组的图片有机会共享采样资源，像素怎样着色、是否投射阴影仍受材质状态约束。</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>查找路径</th>
+      <th>已有子网格要匹配的条件</th>
+      <th>两层墙的反例</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>允许打包的普通材质</td>
+      <td>材质编号、投影开关一致，未使用自定义属性</td>
+      <td>楼上关闭投影，不能复用楼下的组</td>
+    </tr>
+    <tr>
+      <td>不可打包的普通材质</td>
+      <td>材质对象和编号一致，未使用自定义属性</td>
+      <td>使用相同图片的两个独立材质对象仍会拆开</td>
+    </tr>
+    <tr>
+      <td>自定义属性</td>
+      <td>在相应路径上再检查属性模式和动画组</td>
+      <td>动画组不同，需要另一组参数</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>具体比较可对照 <code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/SectionMesh.cpp:149 SameAsPackedTexture</code> 和 <code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/SectionMesh.cpp:164 SameAsUnPackedTexture</code> 的重载。</p>
+
+<p>匹配到同一子网格以后，<code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/SectionMesh.cpp:314 FindOrAddMeshInfo</code> 还要求 <code class="language-plaintext highlighter-rouge">已有顶点数 + 新增顶点数 &lt; 65,536</code>。已有 65,531 个顶点，追加四个得到 65,535，可以复用。已有 65,532 个，追加四个正好等于 65,536，就去找下一份缓冲，没有合适的才新建。这个严格小于号是当前实现的容量检查。16 位无符号索引本身仍能表示 0 到 65,535。</p>
+
+<p>还有一种拆分来自顺序。让两片半透明玻璃分别为纯红和纯蓝，背景是黑色，两片的 Alpha 都是 0.5。用普通源 Alpha 混合，先红后蓝得到红蓝分量 <code class="language-plaintext highlighter-rouge">(0.25, 0.5)</code>，交换次序得到 <code class="language-plaintext highlighter-rouge">(0.5, 0.25)</code>。这是混合公式的算例。若合并后只能给整栋楼排序，镜头转到另一面时就难以调换两片玻璃的顺序。</p>
+
+<h3 id="32-动态参数如何跟随各自的绘制范围">3.2 动态参数如何跟随各自的绘制范围</h3>
+
+<p>给两个窗台各加一株会摆动的草。假设两株草材质和动画组都兼容，但要保留不同的着色参数。只知道每层新增了六个索引，还找不到对应的参数表。</p>
+
+<p><code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/SectionMesh.cpp:393 AddCustomRangeTriangleListInternal</code> 在追加几何的同时，新建一条包含起点、数量和参数表的绘制记录。每层结束时从上次记下的记录数开始，取出本层新增的记录。假设楼下的草分两段绘制，楼上的草只用一段，分界点就会这样移动。</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>层</th>
+      <th style="text-align: right">完成前已有记录数</th>
+      <th style="text-align: right">完成后记录数</th>
+      <th>本层取得的记录编号</th>
     </tr>
   </thead>
   <tbody>
     <tr>
       <td>楼下</td>
       <td style="text-align: right">0</td>
-      <td style="text-align: right">4</td>
-      <td style="text-align: right">0</td>
-      <td style="text-align: right">6</td>
-      <td style="text-align: right">0</td>
+      <td style="text-align: right">2</td>
+      <td>0、1</td>
     </tr>
     <tr>
       <td>楼上</td>
-      <td style="text-align: right">4</td>
-      <td style="text-align: right">8 − 4 = 4</td>
-      <td style="text-align: right">6</td>
-      <td style="text-align: right">12 − 6 = 6</td>
-      <td style="text-align: right">6 × 2 = 12</td>
+      <td style="text-align: right">2</td>
+      <td style="text-align: right">3</td>
+      <td>2</td>
     </tr>
   </tbody>
 </table>
 
-<p>只画楼上时，顶点流仍从这份缓冲的起点绑定。索引是 16 位，从字节偏移 12 开始读 6 项。第一个索引 4 直接找到楼上的第一个顶点。<strong>如果同时把顶点流也往后挪 4 个顶点，偏移就算了两次。</strong> 这个只有 8 个顶点的例子里，第一次取数就会越界。</p>
+<p><code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/SectionMeshRenderer.cpp:224 m_LastCustomRangeIndex</code> 保存这个分界点。上传时 <code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/SectionSubMeshRenderObject.cpp:69 AddDrawMeshPrimitives</code> 根据记录编号取回参数，消费到最后一条后清理临时范围数据。</p>
 
-<p>每层开始构建时还要重置这一轮的包围盒统计，保留已追加的顶点。这样楼上的包围盒不会把楼下一起包进去。镜头只看见楼下时，渲染器有机会剔除楼上的范围。主画面看不到楼上时，阴影视图仍可能需要它，两个视图得分别判断。</p>
+<p>若楼上误从零开始，会把楼下两条记录再次装进楼上的图元。复验时给两个窗台设置明显不同的动画相位，先只显示楼下，再只显示楼上。范围正确而相位串用，就沿记录编号、参数表和清理时机继续查。</p>
 
-<h2 id="3-同一张贴图的几何为什么又拆开了">3. 同一张贴图的几何，为什么又拆开了</h2>
+<h2 id="4-静态木牌和长灯怎样并入地形">4. 静态木牌和长灯怎样并入地形</h2>
 
-<p>看一栋楼的外墙，墙砖用砖纹，窗框用木纹，旁边挂了一盏长灯。灯身是不透明的，灯钩的空隙靠 Alpha Test 裁掉。材质分组需要回答三个问题。</p>
+<p>这次让楼下的墙挂着固定木牌 A，楼上装一盏固定长灯 B，灯旁还有随骨骼摆动的装饰 C。目标是让静止部件随地形生成，仍需运动的部件保持独立。这里讨论 <code class="language-plaintext highlighter-rouge">BlockModBase.h:15 STATIC_GEOM_BATCH</code> 打开的客户端路径，专用服务器构建会跳过静态部件的渲染资格判定。</p>
 
-<ol>
-  <li><strong>纹理怎样取样？</strong> 材质允许打包时，不同贴图有机会进入同一图集或纹理数组，顶点提供取样位置或层。打包还受格式、绘制类型和效果开关约束。灯钩与灯身的像素处理规则不同，强行套用灯身的材质会把镂空处填实。</li>
-  <li><strong>绘制状态能否共用？</strong> 可打包路径还比较材质 ID、是否投射阴影和自定义属性模式。不可打包路径要匹配材质对象和 ID。自定义属性路径还要检查动画分组。两块砖引用同一张图片，其中一块关闭投影时，仍可能分到两个子网格。</li>
-  <li><strong>现有缓冲还能装下吗？</strong> 这条实现复用 <code class="language-plaintext highlighter-rouge">MeshInfo</code> 的条件是 <code class="language-plaintext highlighter-rouge">已有顶点数 + 本次新增顶点数 &lt; 65,536</code>。已有 65,532 个顶点，再追加四个，刚好碰到上限，也要寻找别的缓冲或新建一份。具体边界取决于这里的严格小于判断。</li>
-</ol>
+<h3 id="41-挂点与模型条件怎样决定对象归属">4.1 挂点与模型条件怎样决定对象归属</h3>
 
-<p>还有一类约束来自顺序。两片半透明玻璃一红一蓝，透明度均取 0.5，背景为黑色。按普通源 Alpha 混合，先红后蓝得到的红蓝分量为 <code class="language-plaintext highlighter-rouge">(0.25, 0.5)</code>，反过来则是 <code class="language-plaintext highlighter-rouge">(0.5, 0.25)</code>。如果合并后只剩一个排序单位，转动相机时就难以调整内部顺序。实际验收应把镂空和半透明分开，给依赖前后顺序的部件保留必要的排序粒度。</p>
+<p>主机的 <code class="language-plaintext highlighter-rouge">container_mod.cpp:984 AddModelPart</code> 先更新部件组件，成功后标记区块，再把部件操作传给客机。客机在 <code class="language-plaintext highlighter-rouge">container_mod.cpp:1114 UpdateDataByHost</code> 中更新自己的组件，并在合批路径下标记本地地形。传递的是模型、挂点和变换等信息，两端各自准备几何。</p>
 
-<h2 id="4-把建筑挂件放进地形谁来管它的变化">4. 把建筑挂件放进地形，谁来管它的变化</h2>
-
-<p>墙上有三件装饰。A 是固定的木牌，B 是固定的灯座，C 挂在会摆动的骨骼上。原先三件都可以创建独立对象，分别设置位置、旋转和挂接关系。静止的木牌每帧跟着场景遍历，真正需要独立运动的只有 C。</p>
-
-<p>在 UGC 容器的静态部件路径里，符合条件的 A、B 可以在创建独立对象之前结束加载，随后由地形任务生成几何。C 继续随骨骼更新。这样就少管理两个场景对象，最后少几次绘制，还要看它们能否并入现有材质范围。</p>
-
-<h3 id="主线程决定资格后台任务只看快照">主线程决定资格，后台任务只看快照</h3>
-
-<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>主线程检查模型、挂点、实体需求、几何和材质
-  ├─ 需要独立运动或不满足条件 → 创建并绑定场景对象
-  └─ 满足条件 → 过滤隐藏子件，组装部件列表
-                 → 持锁交换快照
-后台生成网格 → 持锁复制快照，释放锁
-           → 按当前 LOD 再检查几何与材质
-           → 变换顶点，写入光照和材质对应的子网格
-</code></pre></div></div>
-
-<p>快照记录材质引用、子网格显隐掩码、局部位置、旋转和缩放。主线程在锁外准备列表，后台也把顶点变换放在锁外。锁只保护列表的交接。列表里仍有材质引用，因此资源本身也要在任务使用期间有效。</p>
-
-<p>容器主体和挂件各自判断资格。主体可能需要一个能交互的实体，固定木牌仍能写进地形。加载阶段能拿到最高精度的模型，也不保证远景那一档有几何。若某件装饰只在拉远时消失，我会先查目标 LOD 的几何、材质和显隐掩码，再去查剔除。</p>
-
-<h3 id="木牌怎样跟着墙转过去">木牌怎样跟着墙转过去</h3>
-
-<p>独立对象原来由场景层次计算变换，写进地形后，这部分工作要在生成网格时完成。设方块边长为 <code class="language-plaintext highlighter-rouge">b</code>，方块朝向是 <code class="language-plaintext highlighter-rouge">R块</code>，部件的局部旋转是 <code class="language-plaintext highlighter-rouge">R件</code>。这里有两个容易混淆的中心。</p>
-
-<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>挂接原点 = (b/2, 0, b/2) + R块 × 部件局部位移
-组合旋转 = R块 × R件
-局部顶点 = 挂接原点 + 组合旋转 × ((原顶点 − 几何中心) 逐轴乘 缩放)
-几何中心 = (b/2, b/2, b/2)
-</code></pre></div></div>
-
-<p>部件位移从方块底面中心量起，顶点缩放则绕几何中心进行。把两个中心混用，即使旋转、缩放都是默认值，也可能差半格高度。另一种典型现象是墙转了 90 度，木牌朝向正确却仍挂在原来的墙面。此时先检查部件的局部位移有没有跟着方块一起旋转。</p>
-
-<h2 id="5-改一件装饰为什么要重建好几层">5. 改一件装饰，为什么要重建好几层</h2>
-
-<p>现在让 B 从固定灯座改为跟随骨骼运动。模型文件名完全没变，挂点变了，原来的合批资格随之失效。主线程要恢复 B 的独立绑定，同时把 B 从静态快照中移走并通知地形重建。只恢复绑定，活动灯座旁就可能多出一个固定灯座。只清掉地形里的旧几何，新的灯座又无处显示。</p>
-
-<h3 id="标脏范围编译范围与上传范围">标脏范围、编译范围与上传范围</h3>
-
-<p>以普通单格更新为例，渲染器把位置向三个轴各扩一格，检查 <code class="language-plaintext highlighter-rouge">3 × 3 × 3</code> 个邻域位置。将每个坐标向下整除 16，再按三维段坐标去重。沿一个轴只有局部坐标为 0 或 15 时才会越界。设这样的轴有 <code class="language-plaintext highlighter-rouge">k</code> 个，就有 <code class="language-plaintext highlighter-rouge">2^k</code> 个候选 Section。</p>
+<p>要省掉独立对象，判断必须发生在对象创建之前。<code class="language-plaintext highlighter-rouge">ContainerComponentModelPart.cpp:178 IsStaticBatchEligible</code> 先看挂点是否为空，再检查模型类别和资源编号。即使某一帧完全静止，只要挂点字符串非空，就过不了这条路径。<code class="language-plaintext highlighter-rouge">BlockModBase.cpp:3697 CanAppendStaticMeshToSection</code> 继续检查模型类型、目标精度的几何、实体需求、网格数量和默认材质。</p>
 
 <table>
   <thead>
     <tr>
-      <th>格子位置</th>
-      <th>局部坐标示例</th>
-      <th style="text-align: right">不同候选段数</th>
-      <th style="text-align: right">每个 16³ 段中的格子数</th>
+      <th>部件</th>
+      <th>假设条件</th>
+      <th>由谁持有与更新</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>木牌 A</td>
+      <td>无挂点，方块模型有效，无实体需求</td>
+      <td>部件组件保存描述，地形任务写出几何</td>
+    </tr>
+    <tr>
+      <td>长灯 B</td>
+      <td>同样符合静态条件，还带有两个子模型</td>
+      <td>快照记录显隐掩码，生成时再选子模型</td>
+    </tr>
+    <tr>
+      <td>摆动装饰 C</td>
+      <td>需要绑定骨骼挂点</td>
+      <td>独立加载并随挂点更新</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>满足条件时，<code class="language-plaintext highlighter-rouge">ContainerComponentModelPart.cpp:713 LoadPartEntity</code> 缓存材质引用并标记静态路径已加载，随后提前返回。这样就能少创建 A、B 两个独立对象。最后能省几次绘制，要回到上一节看它们落在哪些材质组和范围。</p>
+
+<p>主体和挂件分别检查。<code class="language-plaintext highlighter-rouge">BlockModBase.cpp:3201 createBlockMesh</code> 在主体不能合批时，仍会尝试追加容器里的静态件。于是，一个需要独立实体的交互装置，仍然可以把外壳上的固定木牌交给地形绘制。</p>
+
+<h3 id="42-主线程交出快照后如何变换顶点">4.2 主线程交出快照后如何变换顶点</h3>
+
+<p>主线程随时会改变挂件列表。如果后台直接持有部件 B 的指针，主线程在它被读取前删除了 B，就会留下悬空指针。地形任务通过一份描述快照取得这批数据。</p>
+
+<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>主线程  解析模型 → 缓存资格和材质 → 过滤隐藏部件 → 生成新列表
+                                  持锁交换列表
+后台                              持锁复制列表
+        释放锁后检查目标 LOD → 变换顶点和法线 → 写入地形子网格
+</code></pre></div></div>
+
+<p><code class="language-plaintext highlighter-rouge">ContainerComponentModelPart.cpp:250 RebuildStaticBatchSnapshot</code> 跳过缺少材质、未选中静态路径或显隐掩码为零的部件。<code class="language-plaintext highlighter-rouge">ContainerComponentModelPart.cpp:285 AppendStaticPartsToSectionMesh</code> 在锁内复制列表，锁外执行几何计算。快照复制了局部位置、旋转、缩放和掩码，材质仍以引用形式保留。锁保护的是列表交接，资源还得覆盖任务使用时间。</p>
+
+<p>设方块边长为 <code class="language-plaintext highlighter-rouge">b</code>，方块旋转为 <code class="language-plaintext highlighter-rouge">R块</code>，木牌自身旋转为 <code class="language-plaintext highlighter-rouge">R件</code>。<code class="language-plaintext highlighter-rouge">BlockModBase.cpp:3668 TransformStaticPartMeshInfo</code> 用两个不同的中心定位顶点。下式描述方块内部的坐标，最后由地形写入逻辑加上方块位置。</p>
+
+<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>挂接原点 = (b/2, 0, b/2) + R块 × 部件局部位移
+组合旋转 = R块 × R件
+几何中心 = (b/2, b/2, b/2)
+变换后顶点 = 挂接原点 + 组合旋转 × ((原顶点 − 几何中心) 逐轴乘 缩放)
+</code></pre></div></div>
+
+<p>取 <code class="language-plaintext highlighter-rouge">b = 1</code>，局部位移为 <code class="language-plaintext highlighter-rouge">(0, 0.75, 0)</code>，旋转和缩放保持默认。位于几何中心的顶点会落在 <code class="language-plaintext highlighter-rouge">(0.5, 0.75, 0.5)</code>。若把挂接原点也从几何中心算起，高度会变成 1.25，整块木牌上移半格。若木牌原本偏向一侧，转墙后木牌只转向却不换位置，就检查局部位移有没有一起乘上 <code class="language-plaintext highlighter-rouge">R块</code>。</p>
+
+<h3 id="43-灯身正常而灯钩消失时先查哪条材质路径">4.3 灯身正常而灯钩消失时先查哪条材质路径</h3>
+
+<p>让灯身使用不透明材质，让挂钩靠 Alpha Test 裁出空隙。把同一模型作为主体和静态挂件分别放置，能检验一个常被忽略的边界。</p>
+
+<ul>
+  <li><strong>主体路径。</strong> <code class="language-plaintext highlighter-rouge">BlockModBase.cpp:3366 CreateBlockMeshForGameObject</code> 遇到分段几何时，会用 <code class="language-plaintext highlighter-rouge">ResolveGeomMtlForSubMesh</code> 为各段选择材质，再写入对应子网格。</li>
+  <li><strong>静态挂件路径。</strong> <code class="language-plaintext highlighter-rouge">BlockModBase.cpp:3713 AppendStaticMeshToSection</code> 在遍历前取一次默认材质和目标子网格。之后按掩码取出可见子模型的顶点，变换后继续写进这个子网格。</li>
+</ul>
+
+<p>据此可以提出一个能验证的推断。只有挂件的镂空处被填实，且抓帧里挂钩也绑定了灯身的不透明材质，就应优先查这次材质选择。若挂钩根本没有顶点，先看掩码是否包含它、当前 LOD 有没有对应几何。若顶点和 Alpha Test 材质都正确，再查纹理和裁剪阈值。</p>
+
+<p>这个对照给出了定位材质错误的办法。灯具在目标设备上的实际表现，还要用同一视角下的两次抓帧来确认。</p>
+
+<h2 id="5-拆掉楼上最后一块砖后谁清理旧网格">5. 拆掉楼上最后一块砖后谁清理旧网格</h2>
+
+<p>回到楼上，把灯和最后一块砖全部拆掉。方块数组已经空了。若渲染器此时直接跳过空层，上一轮写好的图元就没有机会被清掉。</p>
+
+<h3 id="51-一格改动会标记几个段实际编译几层">5.1 一格改动会标记几个段，实际编译几层</h3>
+
+<p><code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/MiniCraftRenderer.cpp:878 SetBlocksDirty</code> 对单格修改检查周围 <code class="language-plaintext highlighter-rouge">3 × 3 × 3</code> 个位置，并把每个位置映射到段。相同段会重复出现。沿一个轴，只有局部坐标 0 或 15 会让邻域跨到另一段。设三个轴中恰有 <code class="language-plaintext highlighter-rouge">k</code> 个轴满足这个条件，去重后便有 <code class="language-plaintext highlighter-rouge">2^k</code> 个候选段。</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>修改位置</th>
+      <th>一个局部坐标示例</th>
+      <th style="text-align: right">候选段数</th>
+      <th style="text-align: right">一段里符合条件的格子数</th>
     </tr>
   </thead>
   <tbody>
@@ -235,59 +435,142 @@ tags:
   </tbody>
 </table>
 
-<p>用坐标枚举复核这张表时，我分别取了原点为 <code class="language-plaintext highlighter-rouge">(0, 0, 0)</code> 和 <code class="language-plaintext highlighter-rouge">(−16, −16, −16)</code> 的两个段。各自遍历 4,096 格，每格检查 27 个位置，两次得到的四组计数一致。这一步只验证邻域覆盖。</p>
+<p>例如面上要先选一个轴，再选它的低端或高端，另外两轴各有 14 个内部位置。四行相加正好是 4,096。用下面的伪代码分别枚举原点为 <code class="language-plaintext highlighter-rouge">(0, 0, 0)</code> 和 <code class="language-plaintext highlighter-rouge">(−16, −16, −16)</code> 的段，两次都得到表中的四组计数。</p>
 
-<p>贴着水平区块边界的方块，可能牵动隔壁整列的构建。多个标记能在同一轮合并，<code class="language-plaintext highlighter-rouge">BeginCompileChunk</code> 又会遍历列内高度层，检查可见性、编译状态、空层和已有网格。一个位置引出的候选段数、真正编译的层数、上传的字节数，必须分别记账。</p>
+<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>对段内每个世界位置 P
+    候选段 = 空集合
+    对三个轴各取 −1、0、1 组成的 27 个偏移 D
+        候选段加入 floor((P + D) / 16)    按分量向下取整
+    计数[候选段的大小] 加一
+</code></pre></div></div>
 
-<h3 id="楼上的最后一块砖已经删掉为什么还要处理空层">楼上的最后一块砖已经删掉，为什么还要处理空层</h3>
+<p>再对照两个同样只涉及两段的位置。改 <code class="language-plaintext highlighter-rouge">(8, 15, 8)</code> 时跨的是高度，两段仍在同一列。改 <code class="language-plaintext highlighter-rouge">(15, 8, 8)</code> 时跨的是 X，已经涉及两列。两者候选段数相同，调度器看到的区块坐标数却不同。</p>
 
-<p>第一次走进一片空气，当前层空，场景里也没有这层的图元，跳过构建很合理。拆掉最后一块砖时，方块数据同样为空，但 GPU 还持有上一轮的范围。若只判断 <code class="language-plaintext highlighter-rouge">IsEmpty()</code> 就退出，旧楼顶会一直留在画面里。</p>
+<p><code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/ViewSection.cpp:214 BeginCompileChunk</code> 会遍历整列，跳过缺失或未进入编译状态的视图段，再看空层和旧网格。带有 <code class="language-plaintext highlighter-rouge">IsCompileSectionDirty</code> 标记的层会新建 <code class="language-plaintext highlighter-rouge">CompileSection</code>，用来计算各个面之间的可见性。没有这个标记的层只要满足前面的判断，也会进入几何任务。<code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/RenderSection.cpp:230 CompileSectionMesh</code> 还会区分全量、圆角和仅更新 LOD 的工作。因此，<strong>候选段、排队的列、实际编译的层和上传字节数</strong>要分开记录。</p>
 
-<p>在 <code class="language-plaintext highlighter-rouge">ViewSection</code> 里，判空还要同时看 <code class="language-plaintext highlighter-rouge">HasRenderMeshData</code>。有旧网格的空层仍参加清理。<code class="language-plaintext highlighter-rouge">UploadMeshByChunk</code> 上传时若整列已没有绘制范围，就清理旧图元并移出场景。若楼下还有墙，就按新的范围重新组织图元。复测时轮流拆空楼上、楼下，再清空整列，能区分漏清理和误删其他层。</p>
+<h3 id="52-空层空列和切换挂点怎样处理旧数据">5.2 空层、空列和切换挂点怎样处理旧数据</h3>
 
-<p>同理，一份缓冲里有多段需要独立参数的动态材质时，不能让先处理的高度层取走整份参数列表。每层只登记自己新增的绘制段，上传时按段号取对应参数。把两层草设成不同的动画相位，轮流隐藏一层，比两层用同样的草更容易发现参数串用。</p>
+<p>先看一段数据为空时的判断。<code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/RenderSection.cpp:550 HasRenderMeshData</code> 同时看普通与 LOD 渲染器。只检查普通网格，拉远镜头后就会漏掉只剩远景数据的层。</p>
 
-<h2 id="6-一件装饰能不能替整批决定远处是否可见">6. 一件装饰能不能替整批决定远处是否可见</h2>
+<table>
+  <thead>
+    <tr>
+      <th>当前层和旧数据</th>
+      <th>这一轮需要做什么</th>
+      <th>验收时看什么</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>空层，无旧网格</td>
+      <td>可以跳过</td>
+      <td>首次进入空中没有多余图元</td>
+    </tr>
+    <tr>
+      <td>空层，普通或 LOD 仍有旧网格</td>
+      <td>保留清理机会</td>
+      <td>拆掉最后一砖后，近处和远处都看不到旧墙</td>
+    </tr>
+    <tr>
+      <td>楼上空、楼下仍有范围</td>
+      <td>清掉旧图元，按新范围重新组织</td>
+      <td>楼下保持可见，楼上不再投影</td>
+    </tr>
+    <tr>
+      <td>整列没有绘制范围</td>
+      <td>清空图元并移出场景</td>
+      <td>看不见悬空的墙或阴影</td>
+    </tr>
+  </tbody>
+</table>
 
-<p>MiniBlock2 里有一个适合对照的例子。假设两件几何已经满足可打包的子网格匹配条件。小装饰 A 允许按屏幕占比剔除，关键部件 B 要求远处也能看见。若沿用第一件的设置，先加入 A 和先加入 B 会得到不同结果。</p>
+<p><code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/SectionMeshRenderer.cpp:436 UploadMeshByChunk</code> 在当前渲染器有更新时检查范围总数。为零就调用 <code class="language-plaintext highlighter-rouge">CleanRenderObjectsPrimitive(true)</code>，否则先用 <code class="language-plaintext highlighter-rouge">false</code> 清图元，再用本次范围重建。传入 <code class="language-plaintext highlighter-rouge">true</code> 时，还会把对象从场景移走。</p>
 
-<p><code class="language-plaintext highlighter-rouge">MergeCullByScreenSize</code> 将整组许可收紧为所有成员都允许才开启。A、B 无论谁先加入，结果相同。重新构建时还要重置这个累计值，否则移走 B 之后，A 仍会继承上一轮的限制。</p>
+<p>再做一次反向测试。恢复楼上和长灯 B，让 B 从固定挂件改为跟随骨骼的装饰，模型文件名保持不变。<code class="language-plaintext highlighter-rouge">ContainerComponentModelPart.cpp:922 AddPart</code> 同时比较模型和前后两次合批资格。资格改变也会清理旧模型、重新选择加载路径并更新静态快照。<code class="language-plaintext highlighter-rouge">container_mod.cpp:118 MarkChunkDirty</code> 再通知区块和渲染器，使之前的静态灯在重建时消失。</p>
 
-<p>这样能保留同一批次，也会让远处的一些小装饰跟着 B 一起画。<strong>提交次数下降，GPU 处理的几何量却可能上升。</strong> 这条规则专门处理屏幕尺寸剔除，材质、投影和透明顺序仍有各自的约束。</p>
+<p>若灯摆起来了，墙上还多留一盏，先查新快照是否已排除 B，再查包含旧灯的层是否上传过新范围。若灯彻底消失，则先确认新的独立对象是否完成加载与绑定。两个现象在同一处切换发生，检查顺序恰好相反。</p>
 
-<h2 id="7-怎样证明这次合批值得做">7. 怎样证明这次合批值得做</h2>
+<h2 id="6-合批收益怎样随视距和编辑频率变化">6. 合批收益怎样随视距和编辑频率变化</h2>
 
-<p>我会保留同一份建筑存档、相机轨迹、设备、画质和视距，把测试分成三段。先逐帧核对木牌、灯钩、玻璃和阴影都画对，再比较耗时。</p>
+<p>合并之前，墙、灯和木牌可以各自决定是否绘制。合并之后，一条绘制范围覆盖的东西更多了。减少场景遍历和提交的同时，也会改变远处要画多少几何，以及一次编辑需要重做多少工作。</p>
+
+<h3 id="61-miniblock2-怎样合并屏幕尺寸剔除条件">6.1 MiniBlock2 怎样合并屏幕尺寸剔除条件</h3>
+
+<p>下面只看 <code class="language-plaintext highlighter-rouge">MiniBlock2</code> 的可打包材质路径。用上面的木牌 A 和灯身 B 做个独立推演。假设木牌允许按屏幕尺寸剔除，灯身要求保留。两件几何已经通过材质匹配，本例只讨论屏幕尺寸这一条规则，视锥、遮挡等条件仍然有效。</p>
+
+<p><code class="language-plaintext highlighter-rouge">MiniBlock2/Rendering/SectionMesh.cpp:947 GetOrCreateSubMesh</code> 找到匹配组时会调用 <code class="language-plaintext highlighter-rouge">MiniBlock2/Rendering/SectionMesh.cpp:111 MergeCullByScreenSize</code>。子网格先取创建材质的许可，再遇到任何不允许的成员，就关闭这一组的屏幕尺寸剔除。可以用布尔与来推演。</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>创建材质</th>
+      <th>后加入的材质</th>
+      <th>这一组允许按屏幕尺寸剔除吗</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>允许</td>
+      <td>允许</td>
+      <td>允许</td>
+    </tr>
+    <tr>
+      <td>允许</td>
+      <td>禁止</td>
+      <td>禁止</td>
+    </tr>
+    <tr>
+      <td>禁止</td>
+      <td>允许</td>
+      <td>禁止</td>
+    </tr>
+    <tr>
+      <td>禁止</td>
+      <td>禁止</td>
+      <td>禁止</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>这项判断还要追到实际绘制。<code class="language-plaintext highlighter-rouge">MiniBlock2/Rendering/SectionMeshRenderer.cpp:202 OnBuildSectionMeshFinish</code> 把结果写入绘制范围，<code class="language-plaintext highlighter-rouge">MiniBlock2/Rendering/SectionSubMeshRenderObject.cpp:216 ExtractMeshPrimitives</code> 在对应标志开启时才做屏幕尺寸测试，没通过就跳过这条图元。</p>
+
+<p>下一轮也要验证。<code class="language-plaintext highlighter-rouge">MiniBlock2/Rendering/SectionMesh.cpp:301 CleanUp</code> 从子网格保留的材质重新取得初始许可。若 A 创建组，B 后加入，移除 B 并清理重建后，A 可以恢复自己的策略。若 B 创建组，还要确认重建时是否复用了原来的材质。仅凭成员被移除，不能断言剔除必然恢复。</p>
+
+<p>这样就有了一个具体的性能取舍。A 和 B 一起出现时，保留 B 也会让部分小装饰继续参与绘制。若远景受 GPU 几何处理限制，提交次数减少仍不足以证明画面更快。</p>
+
+<h3 id="62-对照抓帧和重建耗时估算回本帧数">6.2 对照抓帧和重建耗时估算回本帧数</h3>
+
+<p>准备同一份建筑存档、相机轨迹、设备、画质和视距。基线保留独立木牌和长灯，对照组把满足条件的部件并入地形。先确保灯钩、木牌、遮挡关系和阴影一致，再比较连续多帧的记录。</p>
 
 <table>
   <thead>
     <tr>
       <th>负载</th>
       <th>同时记录</th>
-      <th>用来判断</th>
+      <th>要回答的问题</th>
     </tr>
   </thead>
   <tbody>
     <tr>
-      <td>静止观察建筑</td>
-      <td>独立对象数、各 Pass 的 Draw Call、提交耗时、GPU 时间</td>
-      <td>稳定画面每帧省了多少工作</td>
+      <td>静止观察两层楼，随后遮住楼上</td>
+      <td>独立对象数、各 Pass 绘制数、渲染线程耗时、GPU 时间</td>
+      <td>少了对象后，每帧真正省在哪里</td>
     </tr>
     <tr>
-      <td>走过区块边界，再快速折返</td>
-      <td>可见三角形、队列峰值、上传字节、首次正确显示耗时</td>
-      <td>合并后剔除和流送的代价</td>
+      <td>沿区块边界行走、拉远再折返</td>
+      <td>可见三角形、编译队列峰值、上传字节、首帧正确显示时间</td>
+      <td>剔除粒度和流送成本怎样变化</td>
     </tr>
     <tr>
-      <td>连续拆建与切换挂点</td>
-      <td>唯一脏段数、实际编译层数、快照复制量、编辑到可见的 P95 延迟</td>
-      <td>高频编辑会不会抵消平时的收益</td>
+      <td>连续拆建，反复切换灯的挂点</td>
+      <td>唯一脏段数、编译层数、快照复制量、编辑到可见延迟的第 95 百分位</td>
+      <td>高频编辑能否抵消稳定画面的收益</td>
     </tr>
   </tbody>
 </table>
 
-<p>一个简单的估算可以帮助选择对象。假设固定镜头下每帧少用 0.10 ms 的渲染线程时间，一次更新额外占用同一线程 2 ms，需要维持 20 帧才能抵消这笔更新成本。这个例子只算同一线程的工作量。后台构建、上传等待和 GPU 执行可能重叠，不能把它们直接加起来当作整帧耗时。上述数字是算例，实际收益要对照优化前后的连续多帧记录来确认。</p>
+<p>先找出限制帧时间的线程。假设在同一条渲染线程上，稳定画面每帧节省 <code class="language-plaintext highlighter-rouge">0.10 ms</code>，一次编辑额外花费 <code class="language-plaintext highlighter-rouge">2 ms</code>，则两次编辑之间维持 <code class="language-plaintext highlighter-rouge">N</code> 帧的净节省为 <code class="language-plaintext highlighter-rouge">N × 0.10 − 2</code> 毫秒。维持 10 帧多花 1 毫秒，20 帧打平，60 帧省下 4 毫秒。这里没有把后台工作和 GPU 时间相加，它们可以和渲染线程重叠。数字用于说明计算方式，设备上的实际收益仍需采集。</p>
 
-<p>回到开头的两层楼。如果相机看不见楼上时能跳过它，拆空楼上时能移除旧图元，楼下那些固定件又能减少场景遍历和提交，那么抓帧里保留两个绘制范围完全合理。决定合批粒度时，我会先找出<strong>哪些东西经常一起出现、一起变化、一起消失</strong>，再看它们能否共享渲染状态。</p>
+<p>回到最初的两次绘制。先在抓帧里确认两层绑定同一份几何缓冲，楼上的索引从第 12 字节开始。再遮住楼上，检查主视图能否跳过它。最后拆空楼上，检查旧阴影是否消失、楼下是否保留。三次观察分别用来验证<strong>几何共享、独立剔除和旧数据回收</strong>。只看 Draw Call 总数，分不清这三件事。</p>
 
-<p>要继续追踪一次编辑怎样影响相邻区块、物理碰撞和远端玩家，可以回到<a href="/2026/12/16/block-world-architecture/">方块大世界的整体架构</a>。</p>
+<p>若两边的玩家看到的墙本身就不一样，可以回到<a href="/2026/12/16/block-world-architecture/">方块大世界的整体架构</a>，从方块状态与区块版本查起。</p>

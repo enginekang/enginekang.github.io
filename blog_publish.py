@@ -1,4 +1,4 @@
-"""Publish only the generated blog pages, with explicit session approval."""
+"""Shared Git checks for article updates and individually approved demos."""
 import os
 import re
 import subprocess
@@ -10,6 +10,9 @@ MESSAGE = "docs: 自动更新博客文章"
 
 
 class Publisher:
+    message = MESSAGE
+    unchanged = "文章和首页没有变化，跳过提交和推送。"
+
     def __init__(self, root: Path):
         self.root = Path(root).resolve()
         self._approved = None
@@ -45,20 +48,23 @@ class Publisher:
         head, remote = self._git("rev-parse", "HEAD", "refs/remotes/origin/main").splitlines()
         return head, remote, urls[0]
 
-    def _changes(self):
+    def _status(self):
         status = self._git("status", "--porcelain", "--no-renames", "-uall", "-z")
-        paths, retired = [], []
         for record in status.split("\0"):
             if not record:
                 continue
             if record[0] not in (" ", "?"):
                 raise RuntimeError("暂存区有改动或冲突，请先处理，避免混入自动提交。")
-            name = record[3:]
+            yield record[:2], record[3:]
+
+    def _changes(self):
+        paths, retired = [], []
+        for state, name in self._status():
             if name != "resources.html" and not name.startswith("_posts/"):
                 continue
-            if name.lower().endswith((".md", ".markdown")) and record[:2] == " D":
+            if name.lower().endswith((".md", ".markdown")) and state == " D":
                 retired.append(name)
-            elif not name.endswith(".html") or (name == "resources.html" and record[1] == "D"):
+            elif not name.endswith(".html") or (name == "resources.html" and state[1] == "D"):
                 raise RuntimeError(f"发现非生成文件或首页丢失，停止发布。{name}")
             paths.append(name)
         # Ignored Markdown will not appear in git status. Check the directory too.
@@ -122,7 +128,7 @@ class Publisher:
             tree = self._git("write-tree")
             try:
                 check()
-                self._git("commit", "--only", "-m", MESSAGE, paths=paths)
+                self._git("commit", "--only", "-m", self.message, paths=paths)
             except RuntimeError:
                 # Roll back just our staging, never working files or another writer's changes.
                 if self._git("rev-parse", "HEAD") == head and self._git("write-tree") == tree:
@@ -132,8 +138,8 @@ class Publisher:
             if parent != head or actual_tree != tree:
                 raise RuntimeError("提交期间文件发生变化，已停止推送。")
             self._approved = (commit, remote, url)
-        elif head == remote or self._git("log", "-1", "--format=%s") != MESSAGE:
-            return "文章和首页没有变化，跳过提交和推送。"
+        elif head == remote or self._git("log", "-1", "--format=%s") != self.message:
+            return self.unchanged
         # Only retry an already committed auto-update after renewed approval.
         check()
         commit = self._approved[0]
