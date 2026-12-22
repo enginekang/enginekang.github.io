@@ -50,7 +50,7 @@ TBDR : 在 TBR 基础上，Tile 内先做隐面消除（HSR），只着色可见
 核心差异：
 IMR  → 逐三角形处理，带宽大
 TBR  → 逐 Tile 处理，带宽小
-TBDR → 逐 Tile + 隐面消除，带宽小 + 零 Overdraw
+TBDR → 逐 Tile + 隐面消除，带宽小 + 不透明物体几乎无 Overdraw（discard、半透明、写深度会削弱 HSR）
 </code></pre></div></div>
 
 <hr />
@@ -974,6 +974,13 @@ API 支持：
 └──────────────────────────────────────────────────────────────┘
 </code></pre></div></div>
 
+<p>“几乎免费”只指带宽和显存，仍有代价：</p>
+<ul>
+  <li>每像素片上存储 ×4，Tile 变小或数量增加，Binning 和几何开销上升；MRT 或高精度格式叠加 MSAA 容易触发 Tile Split（见第 9 节与 Q8）</li>
+  <li>几何边缘像素的覆盖率计算和混合仍有开销；逐采样着色（读取 <code class="language-plaintext highlighter-rouge">SV_SampleIndex</code> / <code class="language-plaintext highlighter-rouge">gl_SampleID</code>）会让片元成本按采样数倍增</li>
+  <li>只有一次 RenderPass 内完成渲染并在 Store 时 Resolve 才成立；中途抓屏、后处理读取多采样深度、切换 RT 会把多采样数据写回 DRAM，收益消失</li>
+</ul>
+
 <hr />
 
 <h2 id="9-tile-大小的权衡">9. Tile 大小的权衡</h2>
@@ -1270,7 +1277,7 @@ API 支持：
 │  Early-Z：逐三角形处理，只能与已渲染像素比较                    │
 │    后面的三角形遮挡前面的 → 前面的已经着色了（浪费）             │
 │  HSR：Tile 内所有三角形已知，全局判断可见性                     │
-│    不依赖提交顺序，真正的零 Overdraw                           │
+│    不依赖提交顺序，不透明物体可做到零 Overdraw                 │
 │                                                              │
 │  误区 6："Compute Shader 在 TBR 上和桌面一样用"                │
 │  ─────────────────────────────────────────                   │
@@ -1297,7 +1304,7 @@ Depth Test、Color Write、Blend 都在 SRAM 中完成。代表：Qualcomm Adren
 
 TBDR（基于瓦片的延迟渲染）：在 TBR 基础上增加 HSR（隐面消除），
 Tile 内先确定每个像素的可见三角形，只对可见像素执行片元着色器，
-实现零 Overdraw。代表：Apple A-series、Imagination PowerVR。
+不透明物体实现零 Overdraw（discard、半透明、写深度会削弱 HSR）。代表：Apple A-series、Imagination PowerVR。
 
 注意：TBDR 的 "Deferred" 不是 Deferred Shading，而是指延迟着色到
 隐面消除之后。
@@ -1312,6 +1319,8 @@ Tile 内先确定每个像素的可见三角形，只对可见像素执行片元
 3. MSAA RT 可声明为 Memoryless，不分配显存
 
 因此带宽和显存开销与不开 MSAA 几乎相同。
+前提是一次 RenderPass 内完成并在 Store 时 Resolve；代价是 Tile 变小、
+Binning 开销上升，中途 Store/Load 多采样数据则收益消失。
 而桌面 IMR 架构的 MSAA 需要在显存中分配 4x 大小的 RT，
 每个采样点都要读写显存，带宽 ×4。
 </code></pre></div></div>
@@ -1348,7 +1357,7 @@ SubPass 是 Vulkan/Metal 中 RenderPass 内的子阶段。
 HSR（Apple/PowerVR）：
   在着色之前完成隐面消除
   Tile 内所有三角形已知，全局判断每像素可见性
-  只着色可见像素 → 零 Overdraw
+  只着色可见像素 → 不透明物体零 Overdraw
   不依赖三角形提交顺序
 
 FPK（ARM Mali）：

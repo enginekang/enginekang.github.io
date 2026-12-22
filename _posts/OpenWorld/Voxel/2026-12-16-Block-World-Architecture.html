@@ -15,62 +15,75 @@ tags:
   - "区块流送"
   - "引擎架构"
 ---
-<p>在一堵横跨两个区块的石墙上挖一扇窗。玩家按下挖掘键，服务器回了成功，墙还在。过了一会儿窗开了，右边那块石头却少了一个面。退出再进，窗又没了。</p>
+<p>玩家挖掉墙上的一块石头。房主看见了洞，另一位玩家却还看见整面墙。等两边的画面对上，窗沿又少了一张面。保存退出，重进游戏，窗户消失了。</p>
 
-<p><strong>墙上到底有没有洞，要看谁在什么时候读了哪份数据。</strong> 挖掘回执、画面中的窗沿、射线碰到的墙和重新读档后的石头，都可以单独核对。下面跟着同一格石头走一遍，再把一格小窗扩大到 144 格，看看窗口挪动八格会怎样改变渲染和联机成本。</p>
+<p>只要在墙上标出两个坐标，就能把这三件事分开。<strong>先问被挖的那一格是不是空气，再问隔壁的石头有没有画出新露的面，最后让另一个进程读回这两格。</strong> 三次检查分别落在世界数据、派生网格和持久化存档上。</p>
+
+<p>下文以房主裁决、客户端保留副本的方块世界为例。调度顺序和配置取自 2026 年 12 月核对的一套原生实现。文中的 C++17 实验按顺序交付不可变快照，故意让旧结果晚到。它用数组、形状占位数据和独立文件验证交接规则。实际网络延迟、物理接触和磁盘掉电恢复要分别测量。把所有 <code class="language-plaintext highlighter-rouge">cpp</code> 代码块顺序合成 <code class="language-plaintext highlighter-rouge">window.cpp</code>，运行方法见第 8 章。</p>
 
 <p><strong>目录</strong></p>
 
 <!-- toc:begin -->
 <ul>
-  <li><a href="#1-区块边界上的一格石头由谁维护">1. 区块边界上的一格石头由谁维护</a>
+  <li><a href="#1-开窗前后的世界状态">1. 开窗前后的世界状态</a>
     <ul>
-      <li><a href="#11-世界实例区块和方块状态的归属">1.1 世界实例、区块和方块状态的归属</a></li>
-      <li><a href="#12-从世界坐标算出段内索引和调色板开销">1.2 从世界坐标算出段内索引和调色板开销</a></li>
+      <li><a href="#11-两格石头的归属">1.1 两格石头的归属</a></li>
+      <li><a href="#12-方块寻址与段内存储">1.2 方块寻址与段内存储</a></li>
     </ul>
   </li>
-  <li><a href="#2-走到墙边时区块何时可以编辑">2. 走到墙边时区块何时可以编辑</a>
+  <li><a href="#2-区块驻留与任务交接">2. 区块驻留与任务交接</a>
     <ul>
-      <li><a href="#21-加载票据如何变成已安装的区块">2.1 加载票据如何变成已安装的区块</a></li>
-      <li><a href="#22-观察范围发送范围和碰撞需求为何分开">2.2 观察范围、发送范围和碰撞需求为何分开</a></li>
-      <li><a href="#23-走远再折返区块经历了哪些状态">2.3 走远再折返，区块经历了哪些状态</a></li>
+      <li><a href="#21-观察范围与加载票据">2.1 观察范围与加载票据</a></li>
+      <li><a href="#22-从读档到主线程安装">2.2 从读档到主线程安装</a></li>
+      <li><a href="#23-快照寿命与卸载">2.3 快照寿命与卸载</a></li>
     </ul>
   </li>
-  <li><a href="#3-服务器确认挖掘时墙上有洞了吗">3. 服务器确认挖掘时墙上有洞了吗</a>
+  <li><a href="#3-挖掘请求与权威写入">3. 挖掘请求与权威写入</a>
     <ul>
-      <li><a href="#31-固定步内的开始取消与完成">3.1 固定步内的开始、取消与完成</a></li>
-      <li><a href="#32-挖掘和批量填充怎样判断成功">3.2 挖掘和批量填充怎样判断成功</a></li>
-      <li><a href="#33-开窗这帧主线程和后台任务怎样交接">3.3 开窗这帧，主线程和后台任务怎样交接</a></li>
+      <li><a href="#31-固定步与帧调度">3.1 固定步与帧调度</a></li>
+      <li><a href="#32-操作序号与完成条件">3.2 操作序号与完成条件</a></li>
+      <li><a href="#33-批量填充的部分成功">3.3 批量填充的部分成功</a></li>
     </ul>
   </li>
-  <li><a href="#4-一格变化怎样影响网格光照与碰撞">4. 一格变化怎样影响网格、光照与碰撞</a>
+  <li><a href="#4-网格光照与碰撞">4. 网格、光照与碰撞</a>
     <ul>
-      <li><a href="#41-右侧区块没有写入为何仍要补面">4.1 右侧区块没有写入为何仍要补面</a></li>
-      <li><a href="#42-补墙后怎样拒绝迟到的碰撞结果">4.2 补墙后怎样拒绝迟到的碰撞结果</a></li>
+      <li><a href="#41-跨界补面与快照校验">4.1 跨界补面与快照校验</a></li>
+      <li><a href="#42-遮光变化与邻居行为">4.2 遮光变化与邻居行为</a></li>
+      <li><a href="#43-选取形状与碰撞体安装">4.3 选取形状与碰撞体安装</a></li>
     </ul>
   </li>
-  <li><a href="#5-远端玩家怎样补上缺失的区块版本">5. 远端玩家怎样补上缺失的区块版本</a>
+  <li><a href="#5-远端副本的版本恢复">5. 远端副本的版本恢复</a>
     <ul>
-      <li><a href="#51-编辑回执与区块增量走两条路径">5.1 编辑回执与区块增量走两条路径</a></li>
-      <li><a href="#52-版本不连续和快照未装好时如何恢复">5.2 版本不连续和快照未装好时如何恢复</a></li>
+      <li><a href="#51-操作回执与区块增量">5.1 操作回执与区块增量</a></li>
+      <li><a href="#52-变化合并与消息格式">5.2 变化合并与消息格式</a></li>
+      <li><a href="#53-原子应用与缺口恢复">5.3 原子应用与缺口恢复</a></li>
     </ul>
   </li>
-  <li><a href="#6-快速折返为何不能证明保存成功">6. 快速折返为何不能证明保存成功</a>
+  <li><a href="#6-从待写快照到存档">6. 从待写快照到存档</a>
     <ul>
-      <li><a href="#61-从待卸载对象到区域文件">6.1 从待卸载对象到区域文件</a></li>
-      <li><a href="#62-用开窗补墙与重启定位首次分歧">6.2 用开窗、补墙与重启定位首次分歧</a></li>
+      <li><a href="#61-同坐标的三份数据">6.1 同坐标的三份数据</a></li>
+      <li><a href="#62-编码乱序与写入重试">6.2 编码乱序与写入重试</a></li>
+      <li><a href="#63-刷新退出与读回">6.3 刷新、退出与读回</a></li>
     </ul>
   </li>
-  <li><a href="#7-多人同时开窗工作量怎样增长">7. 多人同时开窗，工作量怎样增长</a>
+  <li><a href="#7-视距与编辑预算">7. 视距与编辑预算</a>
     <ul>
-      <li><a href="#71-视距翻倍加载和发送范围扩大多少">7.1 视距翻倍，加载和发送范围扩大多少</a></li>
-      <li><a href="#72-同样挖掉-144-格为什么跨区块反而能发增量">7.2 同样挖掉 144 格，为什么跨区块反而能发增量</a></li>
-      <li><a href="#73-连续拆墙时哪条队列先积压">7.3 连续拆墙时，哪条队列先积压</a></li>
-      <li><a href="#74-怎样在延迟内存与恢复成本之间取舍">7.4 怎样在延迟、内存与恢复成本之间取舍</a>
+      <li><a href="#71-驻留集合与内存">7.1 驻留集合与内存</a></li>
+      <li><a href="#72-窗口位置与传输量">7.2 窗口位置与传输量</a></li>
+      <li><a href="#73-编译上传与物理队列">7.3 编译、上传与物理队列</a></li>
+    </ul>
+  </li>
+  <li><a href="#8-双区块实验与故障定位">8. 双区块实验与故障定位</a>
+    <ul>
+      <li><a href="#81-开窗补墙与乱序交付">8.1 开窗、补墙与乱序交付</a></li>
+      <li><a href="#82-编译与跨进程读档">8.2 编译与跨进程读档</a></li>
+      <li><a href="#83-延迟测量与排障清单">8.3 延迟测量与排障清单</a>
 <!-- toc:end --></li>
     </ul>
   </li>
 </ul>
+
+<h2 id="1-开窗前后的世界状态">1. 开窗前后的世界状态</h2>
 
 <style>
 .post-container :is(p,li,td) code { white-space: normal; overflow-wrap: anywhere; }
@@ -85,9 +98,9 @@ tags:
 }
 </style>
 
-<h2 id="1-区块边界上的一格石头由谁维护">1. 区块边界上的一格石头由谁维护</h2>
+<h3 id="11-两格石头的归属">1.1 两格石头的归属</h3>
 
-<p>把世界坐标固定为 <code class="language-plaintext highlighter-rouge">P = (15, 8, 8)</code>，右边紧挨着 <code class="language-plaintext highlighter-rouge">Q = (16, 8, 8)</code>。两格起初都是石头。把 P 改成空气，Q 的值不变，Q 朝向负 X 的那张面却从被遮挡变成了可见。</p>
+<p>把石墙放在 <code class="language-plaintext highlighter-rouge">z = 8</code>，沿 X 轴从 0 铺到 31，高 16 格。玩家在墙的正面，想挖掉 <code class="language-plaintext highlighter-rouge">P = (15, 8, 8)</code>。右邻 <code class="language-plaintext highlighter-rouge">Q = (16, 8, 8)</code> 和 P 紧挨着，却分属另一个区块。沿墙看过去，绿色的窗沿归 Q 所有。</p>
 
 <figure style="max-width:560px;margin:1.5em auto">
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 216" width="100%" role="img" aria-label="从上方看石墙。区块 A 在 x = 15 处挖空后，区块 B 在 x = 16 处的石头露出了左侧面。">
@@ -110,17 +123,13 @@ tags:
 </svg>
 </figure>
 
-<p>下文以迷你世界的 <code class="language-plaintext highlighter-rouge">VoxelWorld</code> 和 <code class="language-plaintext highlighter-rouge">MiniBlock2</code> 为例。2026 年 12 月 16 日首次核对，17 日按原生插件工作副本复核（基线 <code class="language-plaintext highlighter-rouge">ac8fa5e3c271</code>，含本地改动）。带文件名和符号的实现说明来自静态阅读（Verified）。坐标、时刻、版本和负载算例用于推演（Inferred）。联机时序和设备耗时还需实测（not-run）。</p>
-
-<h3 id="11-世界实例区块和方块状态的归属">1.1 世界实例、区块和方块状态的归属</h3>
-
-<p><strong>权威世界维护方块状态。</strong> 观察者靠近墙时，区块调度器负责把墙装进世界。玩家挖墙时，服务器先判断这次操作能否落到那一格。两条路径在区块表汇合，之后本地画面与碰撞、远端副本、下次读档各有自己的更新时间。</p>
+<p>沿着图里的两条入口往下看。走近墙时，观察者要求装入区块。按下挖掘键时，权威世界检查操作。只有两条路径在同一个已安装区块上会合，服务器才有资格写 P。</p>
 
 <figure style="max-width:620px;margin:1.5em auto">
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 552 430" width="100%" role="img" aria-label="方块世界整体架构。世界管理器按 WorldId 找到权威世界。观察者通过票据调度区块，权威端校验编辑请求并写入区块。方块变化分别影响本地光照、网格和碰撞，通过快照或增量传给远端，在保存时写入区域文件。">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 552 430" width="100%" role="img" aria-label="方块世界整体架构。世界管理器按实例编号找到权威世界。观察者通过票据调度区块，权威端校验编辑请求并写入区块。方块变化分别影响本地光照、网格和碰撞，通过快照或增量传给远端，在保存时写入区域文件。">
   <rect width="552" height="430" rx="12" fill="#f5f7fa" />
   <g font-family="sans-serif" text-anchor="middle" fill="#22374b">
-    <text x="276" y="32" font-size="20" font-weight="bold">VoxelWorldMgr 按 WorldId 找到权威世界</text>
+    <text x="276" y="32" font-size="20" font-weight="bold">世界管理器按实例编号找到权威世界</text>
     <g fill="#e2ebf4" stroke="#adbed0">
       <rect x="16" y="51" width="252" height="76" rx="8" />
       <rect x="284" y="51" width="252" height="76" rx="8" />
@@ -141,7 +150,7 @@ tags:
     </g>
     <rect x="16" y="168" width="520" height="82" rx="8" fill="#075f58" />
     <g fill="#fff">
-      <text x="276" y="200" font-size="21" font-weight="bold">VoxelWorld 内的区块表</text>
+      <text x="276" y="200" font-size="21" font-weight="bold">权威世界的区块表</text>
       <text x="276" y="230" font-size="19">区块 A  →  第 0 段  →  P 从石头变成空气</text>
     </g>
     <path d="M276 250v39 M98 289v-21h356v21" fill="none" stroke="#49657d" stroke-width="2" />
@@ -165,151 +174,193 @@ tags:
 </svg>
 </figure>
 
-<p>图中间只有一张区块表。<code class="language-plaintext highlighter-rouge">VoxelWorld</code> 继承 <code class="language-plaintext highlighter-rouge">BlockWorld</code>，后者继承 <code class="language-plaintext highlighter-rouge">LevelAccessor</code>。<code class="language-plaintext highlighter-rouge">VoxelWorld.h:135 GetBlockWorld</code> 直接返回 <code class="language-plaintext highlighter-rouge">this</code>。玩法侧和方块运行时操作同一个对象。权威端写入 P 后，远端得先把变化装进自己的世界，才能在那边重新生成窗沿。没有绑定相机的服务器可以跳过本地画面更新。</p>
-
-<p>同类型的石头可以共用一份硬度定义，窗框的朝向要落实到具体格子，箱子里的物品还要找到那一只箱子。</p>
+<p>世界管理器用运行时编号查找实例。权威端的玩法和方块模拟通过同一套读写接口访问同一个世界。远端维护自己的区块表，收到状态后在本地生成画面和碰撞。房主同时开着多张地图时，单凭坐标无法定位一次编辑。运行日志带世界实例号，重启读档时核对归档根目录、世界名和地图编号。后面这组标识还用于拒绝重复打开同一份可写归档。</p>
 
 <table>
   <thead>
     <tr>
-      <th>状态</th>
-      <th>谁能改变它</th>
-      <th>谁在什么时候读取</th>
+      <th>要回答的问题</th>
+      <th>谁保存答案</th>
+      <th>开窗时发生什么</th>
     </tr>
   </thead>
   <tbody>
     <tr>
-      <td>世界实例</td>
-      <td>管理器创建、登记和卸载</td>
-      <td>每次更新遍历全部已初始化的世界</td>
+      <td>石头有多硬</td>
+      <td>方块定义，所有同类方块共享</td>
+      <td>读取硬度，计算挖掘步数</td>
     </tr>
     <tr>
-      <td>方块类型与行为</td>
-      <td>方块定义提供属性与回调</td>
-      <td>同类方块共享，例如石头的硬度</td>
+      <td>这里放着什么</td>
+      <td>段内的完整状态，含朝向等属性</td>
+      <td>只有 A 的 P 被写成空气</td>
     </tr>
     <tr>
-      <td>方块状态 BlockState</td>
-      <td>编辑时替换格子引用的状态</td>
-      <td>网格和物理可从同一格读出不同属性</td>
+      <td>这只箱子装着什么</td>
+      <td>按位置创建的实例</td>
+      <td>若目标是箱子，移除时要停止实例更新并清理内容</td>
     </tr>
     <tr>
-      <td>位置实例 BlockInst</td>
-      <td>需要实例的方块在放入时创建、移除时清理</td>
-      <td>例如打开箱子时读取这只箱子里的物品</td>
+      <td>这里该画哪张面</td>
+      <td>每个客户端的网格</td>
+      <td>B 的方块没变，Q 的左面却从隐藏变为可见</td>
     </tr>
     <tr>
-      <td>远端副本</td>
-      <td>接收端安装快照，再按版本应用变化</td>
-      <td>远端用自己的区块生成画面和碰撞</td>
+      <td>远端追上了吗</td>
+      <td>每位观察者、每个区块各自的复制进度</td>
+      <td>A 的版本前进，B 可以保持原版本</td>
+    </tr>
+    <tr>
+      <td>窗户能否留到下次打开</td>
+      <td>权威端存档</td>
+      <td>A 产生待保存数据，刷新结果另行确认</td>
     </tr>
   </tbody>
 </table>
 
-<p>地图存在哪儿、当前在更新哪个世界，是两个问题。<code class="language-plaintext highlighter-rouge">VoxelWorldMgr.cpp:575 CreateRuntimeWorld</code> 会核对归档根目录、世界名和地图编号，防止同一份内容被重复打开写入。运行中则由 <code class="language-plaintext highlighter-rouge">WorldId</code> 找对象。<code class="language-plaintext highlighter-rouge">VoxelWorldMgr.cpp:825 Tick</code> 遍历世界表，切换当前操作目标后，其他已初始化世界仍能消耗更新时间。</p>
+<p>一个很实用的判断是，<strong>B 的复制版本可以完全不动，B 的网格却必须变。</strong> 把网格的有效期绑死在本区块的复制版本上，第一次在边界挖洞就会漏面。</p>
 
-<h3 id="12-从世界坐标算出段内索引和调色板开销">1.2 从世界坐标算出段内索引和调色板开销</h3>
+<h3 id="12-方块寻址与段内存储">1.2 方块寻址与段内存储</h3>
 
-<p>一个 Chunk 覆盖水平面上的 16 × 16 格。每 16 格高切成一个 Section，共 4,096 格。每个轴都用 <code class="language-plaintext highlighter-rouge">段坐标 = floor(世界坐标 / 16)</code>、<code class="language-plaintext highlighter-rouge">局部坐标 = 世界坐标 − 16 × 段坐标</code> 换算。负数也要向下取整，<code class="language-plaintext highlighter-rouge">x = −1</code> 在第 −1 段的局部位置 15。</p>
+<p>水平面每 16 × 16 格为一个区块（Chunk），沿 Y 每 16 格切一个段（Section）。先将每一轴做向下取整的除法，再把段内 X、Z、Y 分别放进索引的低、中、高四位。若直接用 C++ 的整数除法，<code class="language-plaintext highlighter-rouge">−1 / 16</code> 截断为 0，左边第一格就会被送到右边的区块。</p>
 
-<p><code class="language-plaintext highlighter-rouge">MiniBlock2/Utils/PalettedTable.h:406 GetIndex</code> 把局部 X 放在低四位，Z 在中间，Y 在高四位。代入 <code class="language-plaintext highlighter-rouge">index = (y × 16 + z) × 16 + x</code> 就能同时算出两块石头的位置。</p>
+<div class="language-cpp highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="cp">#include</span> <span class="cpf">&lt;algorithm&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;array&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;cmath&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;cstdint&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;filesystem&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;fstream&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;iostream&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;limits&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;map&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;memory&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;optional&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;set&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;stdexcept&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;string&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;tuple&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;utility&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;vector&gt;</span><span class="cp">
+</span>
+<span class="k">using</span> <span class="n">Key</span> <span class="o">=</span> <span class="n">std</span><span class="o">::</span><span class="n">tuple</span><span class="o">&lt;</span><span class="kt">int</span><span class="p">,</span> <span class="kt">int</span><span class="p">,</span> <span class="kt">int</span><span class="o">&gt;</span><span class="p">;</span>  <span class="c1">// 段坐标，按 X、Y、Z 排列</span>
+<span class="k">using</span> <span class="n">Id</span> <span class="o">=</span> <span class="n">std</span><span class="o">::</span><span class="kt">uint32_t</span><span class="p">;</span>
+<span class="k">using</span> <span class="n">Tick</span> <span class="o">=</span> <span class="n">std</span><span class="o">::</span><span class="kt">uint64_t</span><span class="p">;</span>
+<span class="k">constexpr</span> <span class="n">Id</span> <span class="n">Air</span> <span class="o">=</span> <span class="mi">0</span><span class="p">,</span> <span class="n">Stone</span> <span class="o">=</span> <span class="mi">1</span><span class="p">;</span>
+<span class="k">constexpr</span> <span class="kt">int</span> <span class="n">Edge</span> <span class="o">=</span> <span class="mi">16</span><span class="p">,</span> <span class="n">Count</span> <span class="o">=</span> <span class="n">Edge</span> <span class="o">*</span> <span class="n">Edge</span> <span class="o">*</span> <span class="n">Edge</span><span class="p">;</span>
+<span class="k">struct</span> <span class="nc">Cell</span> <span class="p">{</span> <span class="n">Key</span> <span class="n">key</span><span class="p">;</span> <span class="kt">int</span> <span class="n">index</span><span class="p">;</span> <span class="p">};</span>
 
-<table>
-  <thead>
-    <tr>
-      <th>格子</th>
-      <th>段坐标</th>
-      <th>段内坐标</th>
-      <th style="text-align: right">段内索引</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td>P</td>
-      <td>(0, 0, 0)</td>
-      <td>(15, 8, 8)</td>
-      <td style="text-align: right">2,191</td>
-    </tr>
-    <tr>
-      <td>Q</td>
-      <td>(1, 0, 0)</td>
-      <td>(0, 8, 8)</td>
-      <td style="text-align: right">2,176</td>
-    </tr>
-  </tbody>
-</table>
+<span class="k">constexpr</span> <span class="n">std</span><span class="o">::</span><span class="n">pair</span><span class="o">&lt;</span><span class="kt">int</span><span class="p">,</span> <span class="kt">int</span><span class="o">&gt;</span> <span class="n">split</span><span class="p">(</span><span class="kt">int</span> <span class="n">x</span><span class="p">)</span> <span class="p">{</span>
+    <span class="k">const</span> <span class="kt">int</span> <span class="n">q</span> <span class="o">=</span> <span class="n">x</span> <span class="o">/</span> <span class="n">Edge</span><span class="p">,</span> <span class="n">r</span> <span class="o">=</span> <span class="n">x</span> <span class="o">%</span> <span class="n">Edge</span><span class="p">;</span>
+    <span class="k">if</span> <span class="p">(</span><span class="n">r</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">)</span> <span class="k">return</span> <span class="p">{</span><span class="n">q</span> <span class="o">-</span> <span class="mi">1</span><span class="p">,</span> <span class="n">r</span> <span class="o">+</span> <span class="n">Edge</span><span class="p">};</span>
+    <span class="k">return</span> <span class="p">{</span><span class="n">q</span><span class="p">,</span> <span class="n">r</span><span class="p">};</span>
+<span class="p">}</span>
 
-<p>仅凭索引 2,191 找不到那扇窗，还要知道世界、区块的水平坐标和段的纵向编号。第 5 节会用这四项信息还原 P 的世界坐标。</p>
+<span class="n">Cell</span> <span class="nf">locate</span><span class="p">(</span><span class="kt">int</span> <span class="n">x</span><span class="p">,</span> <span class="kt">int</span> <span class="n">y</span><span class="p">,</span> <span class="kt">int</span> <span class="n">z</span><span class="p">)</span> <span class="p">{</span>
+    <span class="k">auto</span> <span class="p">[</span><span class="n">sx</span><span class="p">,</span> <span class="n">lx</span><span class="p">]</span> <span class="o">=</span> <span class="n">split</span><span class="p">(</span><span class="n">x</span><span class="p">);</span>
+    <span class="k">auto</span> <span class="p">[</span><span class="n">sy</span><span class="p">,</span> <span class="n">ly</span><span class="p">]</span> <span class="o">=</span> <span class="n">split</span><span class="p">(</span><span class="n">y</span><span class="p">);</span>
+    <span class="k">auto</span> <span class="p">[</span><span class="n">sz</span><span class="p">,</span> <span class="n">lz</span><span class="p">]</span> <span class="o">=</span> <span class="n">split</span><span class="p">(</span><span class="n">z</span><span class="p">);</span>
+    <span class="k">return</span> <span class="p">{</span><span class="n">Key</span><span class="p">{</span><span class="n">sx</span><span class="p">,</span> <span class="n">sy</span><span class="p">,</span> <span class="n">sz</span><span class="p">},</span> <span class="p">(</span><span class="n">ly</span> <span class="o">*</span> <span class="n">Edge</span> <span class="o">+</span> <span class="n">lz</span><span class="p">)</span> <span class="o">*</span> <span class="n">Edge</span> <span class="o">+</span> <span class="n">lx</span><span class="p">};</span>
+<span class="p">}</span>
 
-<p>假设一个段原来全是石头。若每格保存一个 64 位指针，仅指针就要 <code class="language-plaintext highlighter-rouge">4096 × 8 = 32 KiB</code>。单一状态可以只存一个值。第一次开洞后，调色板要容纳石头和空气，局部索引从 4 位起步，<code class="language-plaintext highlighter-rouge">4096 × 4 / 8 = 2,048</code> 字节。再挖十格，只要状态种类不变，就能沿用这个位宽。</p>
-
-<p><code class="language-plaintext highlighter-rouge">MiniBlock2/Utils/CompressBlockStates.cpp:31 GetBlockStatePalettedConfig</code> 给出了方块状态的具体策略。4 位放得下 16 种状态，接下来用 5～8 位哈希调色板，超过 256 种改用 16 位全局编号。这笔账只算格子的索引，还需另计调色板、对齐、光照与实例数据。</p>
-
-<h2 id="2-走到墙边时区块何时可以编辑">2. 走到墙边时区块何时可以编辑</h2>
-
-<p>先把 P 的区块记作 A，把 Q 的区块记作 B。角色向墙走来，A 已经能从世界里查询，B 的后台任务刚刚结束。此刻服务器能否接受对 P 的操作，与客户端能否画对 Q 的左侧面，要分别判断。</p>
-
-<h3 id="21-加载票据如何变成已安装的区块">2.1 加载票据如何变成已安装的区块</h3>
-
-<p>观察者把自己对周围区块的加载需求登记成一张票据。<code class="language-plaintext highlighter-rouge">MiniBlock2/World/ChunkMap.cpp:514 MoveChunkPlayer</code> 同时比较中心与票据。两者都没变就返回，站在原地调整加载范围也能触发更新。移动时撤销旧需求、登记新需求，其他观察者持有的票据仍然有效。</p>
-
-<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>观察者更新中心或范围
-  → ChunkMap 更新票据和目标等级
-  → ChunkHolder 查询已有阶段或安排所需阶段
-       后台任务  读取归档 → 恢复或生成 → 满足相邻阶段依赖
-       完成回调  将安装操作放入队列
-       世界更新  执行安装 → 登记区块 → 恢复物理和流体相关状态
+<span class="k">static_assert</span><span class="p">(</span><span class="n">split</span><span class="p">(</span><span class="o">-</span><span class="mi">1</span><span class="p">).</span><span class="n">first</span> <span class="o">==</span> <span class="o">-</span><span class="mi">1</span> <span class="o">&amp;&amp;</span> <span class="n">split</span><span class="p">(</span><span class="o">-</span><span class="mi">1</span><span class="p">).</span><span class="n">second</span> <span class="o">==</span> <span class="mi">15</span><span class="p">);</span>
+<span class="k">const</span> <span class="n">Cell</span> <span class="n">P</span> <span class="o">=</span> <span class="n">locate</span><span class="p">(</span><span class="mi">15</span><span class="p">,</span> <span class="mi">8</span><span class="p">,</span> <span class="mi">8</span><span class="p">),</span> <span class="n">Q</span> <span class="o">=</span> <span class="n">locate</span><span class="p">(</span><span class="mi">16</span><span class="p">,</span> <span class="mi">8</span><span class="p">,</span> <span class="mi">8</span><span class="p">);</span>
 </code></pre></div></div>
 
-<p><code class="language-plaintext highlighter-rouge">MiniBlock2/ChunkGen/ChunkGenModule.cpp:249 Schedule</code> 在第零阶段安排读档，后续阶段先取前一阶段的结果。生成一棵跨界的树时，可以把依赖理解成“在两侧都拿到地表以后再放树冠”。要求邻居先把从地面到树冠的所有工作全部做完，就容易形成彼此等待。这个例子解释阶段依赖，具体邻域由生成阶段配置决定。</p>
+<p>P 在段 <code class="language-plaintext highlighter-rouge">(0,0,0)</code> 的 <code class="language-plaintext highlighter-rouge">8 × 256 + 8 × 16 + 15 = 2191</code>，Q 在段 <code class="language-plaintext highlighter-rouge">(1,0,0)</code> 的 2176。解码用 <code class="language-plaintext highlighter-rouge">i &amp; 15</code> 取 X，<code class="language-plaintext highlighter-rouge">(i &gt;&gt; 4) &amp; 15</code> 取 Z，<code class="language-plaintext highlighter-rouge">i &gt;&gt; 8</code> 取 Y。世界最低高度若为 −64，段坐标 0 对应数组下标 4。把数组下标写进网络段号会把整个窗抬高 64 格。</p>
 
-<p>读档还有一处分叉。<code class="language-plaintext highlighter-rouge">MiniBlock2/ChunkGen/ChunkGenModule.cpp:186 OnChunkLoadCompleted</code> 能从已有字节恢复区块，首次加载没有数据时创建初始区块。读取失败会记录错误并按空块重新生成，校验发现数据损坏则进入致命错误分支。若窗户在重启后消失，应先看当次读取的结果，区分写入失败与读取失败后重新生成地形这两种情况。</p>
-
-<p><strong>后台完成与区块可查之间还隔着一次交接。</strong> <code class="language-plaintext highlighter-rouge">MiniBlock2/ChunkGen/ChunkGenPass.cpp:234 PrimitiveChunkToFullChunkCallback</code> 检查阶段与坐标，<code class="language-plaintext highlighter-rouge">MiniBlock2/World/ServerChunkProvider.cpp:357 ThreadAddChunk</code> 增加数据引用并排入安装操作。常规更新中，<code class="language-plaintext highlighter-rouge">ServerChunkProvider.cpp:300 Tick</code> 执行安装队列。<code class="language-plaintext highlighter-rouge">MiniBlock2/World/BlockWorld.cpp:251 AddChunk</code> 先登记区块，再通知物理系统、执行后处理并恢复流体调度。这样后处理回调才能通过世界查到刚装入的区块。</p>
-
-<h3 id="22-观察范围发送范围和碰撞需求为何分开">2.2 观察范围、发送范围和碰撞需求为何分开</h3>
-
-<p><code class="language-plaintext highlighter-rouge">VoxelWorldChunkViewer.cpp:55 UpdateView</code> 从同一个中心算出三份视野。地形碰撞另外维护哪些段仍被物理场景需要。</p>
+<p>实验用 32 位完整编号直接寻址，一段占 16 KiB。实际驻留数据可用调色板把局部编号映射到完整状态，按需要扩容。</p>
 
 <table>
   <thead>
     <tr>
-      <th>需求</th>
-      <th>谁作决定</th>
-      <th>在窗边能观察到的差异</th>
+      <th>需要登记的状态数</th>
+      <th>存储策略</th>
+      <th style="text-align: right">4,096 格的纯索引位数折算</th>
     </tr>
   </thead>
   <tbody>
     <tr>
-      <td>加载</td>
-      <td>权威端的区块调度器</td>
-      <td>A 已经驻留，B 还在安装队列里</td>
+      <td>1</td>
+      <td>全段共用一个状态</td>
+      <td style="text-align: right">0</td>
     </tr>
     <tr>
-      <td>发送</td>
-      <td>服务端为每个观察者维护的发送视野</td>
-      <td>房主有 A，远端还没收到 A 的基线</td>
+      <td>2～16</td>
+      <td>4 位线性表</td>
+      <td style="text-align: right">2 KiB</td>
     </tr>
     <tr>
-      <td>渲染</td>
-      <td>本地观察者的渲染范围和相机裁剪</td>
-      <td>走出渲染范围或转身看向别处，墙仍在世界里</td>
+      <td>17～256</td>
+      <td>5～8 位，写入时用哈希表找编号</td>
+      <td style="text-align: right">2.5～4 KiB</td>
     </tr>
     <tr>
-      <td>碰撞</td>
-      <td>地形物理系统的关注范围和构建状态</td>
-      <td>区块可查时，新形状仍在生成</td>
+      <td>超过 256</td>
+      <td>16 位进程内稠密编号</td>
+      <td style="text-align: right">8 KiB</td>
     </tr>
   </tbody>
 </table>
 
-<p>看服务端给远端玩家分配的观察者就能理解这种拆分。<code class="language-plaintext highlighter-rouge">VoxelWorldReplicationServer.cpp:115 CreatePeerViewer</code> 用协商视距作为发送范围，再加预加载余量得到加载范围，把渲染范围设为零。玩家在自己的设备上生成画面。</p>
+<p>这些是按位紧排的下界，还要为字对齐、调色板、写入映射、光照和实例付费。每格都存一个 64 位指针则单段需要 32 KiB。历史上登记过的状态可能仍占槽位，刚填回石头的段未必立刻退回单值。进程内编号依赖注册顺序，保存时把它还原成可重建的调色板与状态。跨进程比较先解码，避免把不同的表项顺序误报成世界差异。</p>
 
-<p>对 P 发起联机挖掘时，<code class="language-plaintext highlighter-rouge">VoxelWorldReplicationServer.cpp:185 ValidateInteraction</code> 要求玩家已进入世界、目标区块已安装、距离上限有效，还要检查方块中心到观察者的距离和当前发送视野。P 的中心是 <code class="language-plaintext highlighter-rouge">(15.5, 8.5, 8.5)</code>。即使 A 已加载，站得太远仍会被拒绝。这里查的是 P 所在的 A，B 的进度会在生成窗沿时影响结果。</p>
+<h2 id="2-区块驻留与任务交接">2. 区块驻留与任务交接</h2>
 
-<h3 id="23-走远再折返区块经历了哪些状态">2.3 走远再折返，区块经历了哪些状态</h3>
+<h3 id="21-观察范围与加载票据">2.1 观察范围与加载票据</h3>
 
-<p>假设窗已经开好。最后一个玩家走远时，A 什么时候从世界里消失？要看三种对象各自活了多久。调度器用 <code class="language-plaintext highlighter-rouge">ChunkHolder</code> 记录生成进度，世界表里的 <code class="language-plaintext highlighter-rouge">Chunk</code> 供玩法查询，存档拿到的快照可以在前两者退出后继续写入。图中每一行跟踪一种对象，三行可以同时推进。</p>
+<p>开窗前，玩家脚下的 A 已可查询，隔壁 B 却还在生成。把“附近有这个区块”拆开看，就能判断现在能做什么。</p>
+
+<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>┌─ 玩家位置与会话设置 ───────────────────────────┐
+│ 加载范围 ──→ 汇总所有人的票据 ──→ 调度阶段任务 │
+│ 发送范围 ──→ 为每个接收者安排区块同步           │
+│ 渲染范围 ──→ 各客户端安排网格构建与可见性判定   │
+└────────────────────────────────────────────────┘
+  物理关注源 ──→ 需要碰撞的段 ──→ 等待可读数据
+</code></pre></div></div>
+
+<p>票据表达某个观察者对某个位置的需求。移动时撤销旧票据，登记新票据。原地调视距也要比较票据，不能只比较中心。另一个玩家还站在窗边时，撤销第一个人的票据并不会让 A 立即离开。</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>复制配置</th>
+      <th style="text-align: right">初值</th>
+      <th>使用位置</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">viewDistance</code></td>
+      <td style="text-align: right">8 个区块</td>
+      <td>水平发送半径，绑定会话时可覆盖</td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">loadMargin</code></td>
+      <td style="text-align: right">1 个区块</td>
+      <td>发送范围外的预取圈数，受世界上限裁剪</td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">maxInteractDistance</code></td>
+      <td style="text-align: right">6 格</td>
+      <td>从观察者位置量到目标方块中心</td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">instantDestroy</code></td>
+      <td style="text-align: right">关闭</td>
+      <td>是否允许即时破坏</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>这是复制配置的构造初值。创建世界的上层入口还可以传自己的视距，例如 4。做内存估算时打印最终的加载、发送、渲染三个半径。房主替远端玩家维护观察者时可以把该观察者的渲染半径设为零，几何由远端自己生成。</p>
+
+<h3 id="22-从读档到主线程安装">2.2 从读档到主线程安装</h3>
+
+<p>区块调度器按坐标保留每个阶段的任务。两个玩家同时走近 B，可以等待同一个读档结果。首次访问从空块开始，已有进度则走对应的恢复回调。树冠需要向邻区写叶子，先等两边完成地表。若两边都要求邻区先长完树，两项任务就会互等。具体依赖见<a href="/2026/12/16/procedural-terrain-generation/">程序化地形生成</a>。</p>
+
+<p>这里有一条影响恢复的分支。所核对的实现会记录读取失败，再从空块重新生成。检测到校验损坏则进入致命错误处理。若业务要求玩家编辑绝不被静默覆盖，应把读取失败的坐标隔离、保留原始文件并停止对该坐标自动回写。诊断时分别记录“无记录”“读取失败”“校验损坏”。</p>
+
+<p>后台结束时先持有区块引用，再把安装请求交给主线程。主线程登记坐标后才通知物理、处理生成时标记的流体位置、恢复定时更新并通知渲染器。回调随时可能通过坐标查回这个区块。队列持有的引用要等安装完成或取消后释放。</p>
 
 <figure style="max-width:610px;margin:1.5em auto">
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 536 382" width="100%" role="img" aria-label="区块生命周期。调度器保留生成进度，允许复用待卸载对象。区块装进世界后可查，移出后延迟回收。存档快照可以独立完成编码和写入。">
@@ -317,7 +368,7 @@ tags:
   <path d="M16 155h504 M16 266h504" stroke="#ccd8e2" />
   <g font-family="sans-serif" fill="#22374b">
     <g transform="translate(0 46)">
-      <text x="18" y="-15" font-size="19" font-weight="bold">调度器 · ChunkHolder</text>
+      <text x="18" y="-15" font-size="19" font-weight="bold">调度器 · 阶段记录</text>
       <g fill="#e2ebf4">
         <rect x="16" width="136" height="48" rx="7" />
         <rect x="184" width="168" height="48" rx="7" />
@@ -330,7 +381,7 @@ tags:
       <path d="M174 18l9 6-9 6z M374 18l9 6-9 6z" fill="#49657d" />
     </g>
     <g transform="translate(0 201)">
-      <text x="18" y="-15" font-size="19" font-weight="bold">世界区块表 · Chunk</text>
+      <text x="18" y="-15" font-size="19" font-weight="bold">世界区块表 · 区块数据</text>
       <g fill="#d9eee9">
         <rect x="16" width="136" height="48" rx="7" />
         <rect x="184" width="168" height="48" rx="7" />
@@ -362,505 +413,680 @@ tags:
 </svg>
 </figure>
 
-<p><code class="language-plaintext highlighter-rouge">MiniBlock2/World/ChunkMap.cpp:267 UpdateChunkScheduling</code> 用两道门槛处理同一个调度等级。数值越大，需求越弱。</p>
+<p>调度器保留的阶段结果可以比活动表里的区块活得更久。调度等级越大，需求越弱。越过最大视距对应的门槛时先安排移出世界，再越过含生成阶段余量的门槛时才释放阶段记录。这样即使玩家暂时查不到 A，邻区仍有机会完成生成。</p>
 
-<ol>
-  <li><strong>退出活动范围。</strong> 等级超过 <code class="language-plaintext highlighter-rouge">m_MaxViewDistance</code>，坐标进入待移出集合。真正执行 <code class="language-plaintext highlighter-rouge">RemoveChunk</code> 后，玩法才查不到 A。此时生成器还可能需要 A 的数据来完成相邻区块。</li>
-  <li><strong>退出生成范围。</strong> 等级超过 <code class="language-plaintext highlighter-rouge">GetMaxChunkDistance()</code>，调度器才把持有对象列为待丢弃。这个上限在活动范围上加了生成阶段数（<code class="language-plaintext highlighter-rouge">ChunkMap.h:98</code>）。一次远距离传送可以同时跨过两道门槛。</li>
-  <li><strong>交给存档。</strong> <code class="language-plaintext highlighter-rouge">ChunkMap.cpp:339 ProcessUnloads</code> 分别处理持有对象、世界移除和保存。若持有对象还有待保存的区块，就等相关任务结束。提取快照或提交失败时保留对象重试，受理成功后可移出待卸载集合。区域文件的写入随后由存档系统负责。</li>
-</ol>
+<h3 id="23-快照寿命与卸载">2.3 快照寿命与卸载</h3>
 
-<p>离开后，世界表里已经查不到 A，折返仍可能复用原来的生成结果。留在窗边，A 一直可查，也可以通过主动保存提取快照。<strong>保存和卸载可以分别发生。</strong></p>
+<p>把活动表、后台读者和待保存结果分开，先实现最小的交接。主线程独占下列 <code class="language-plaintext highlighter-rouge">World</code>。所有快照都在这里取得，再交给后台。写入遇到读者时复制数组，旧任务始终读到完整的旧墙。</p>
 
-<h2 id="3-服务器确认挖掘时墙上有洞了吗">3. 服务器确认挖掘时墙上有洞了吗</h2>
+<div class="language-cpp highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="k">using</span> <span class="n">Cells</span> <span class="o">=</span> <span class="n">std</span><span class="o">::</span><span class="n">array</span><span class="o">&lt;</span><span class="n">Id</span><span class="p">,</span> <span class="n">Count</span><span class="o">&gt;</span><span class="p">;</span>
+<span class="k">using</span> <span class="n">Snapshot</span> <span class="o">=</span> <span class="n">std</span><span class="o">::</span><span class="n">shared_ptr</span><span class="o">&lt;</span><span class="k">const</span> <span class="n">Cells</span><span class="o">&gt;</span><span class="p">;</span>
 
-<p>先约定这次是远端玩家按住挖掘键，操作由服务器裁决。若日志只记一行“成功”，会把<strong>接受开始请求、完成破坏、对方看到窗</strong>混在一起。</p>
+<span class="k">class</span> <span class="nc">Section</span> <span class="p">{</span>
+    <span class="n">std</span><span class="o">::</span><span class="n">shared_ptr</span><span class="o">&lt;</span><span class="n">Cells</span><span class="o">&gt;</span> <span class="n">data</span> <span class="o">=</span> <span class="n">std</span><span class="o">::</span><span class="n">make_shared</span><span class="o">&lt;</span><span class="n">Cells</span><span class="o">&gt;</span><span class="p">();</span>
+<span class="nl">public:</span>
+    <span class="n">Snapshot</span> <span class="n">capture</span><span class="p">()</span> <span class="k">const</span> <span class="p">{</span> <span class="k">return</span> <span class="n">data</span><span class="p">;</span> <span class="p">}</span>
+    <span class="n">Id</span> <span class="nf">get</span><span class="p">(</span><span class="kt">int</span> <span class="n">i</span><span class="p">)</span> <span class="k">const</span> <span class="p">{</span> <span class="k">return</span> <span class="n">data</span><span class="o">-&gt;</span><span class="n">at</span><span class="p">(</span><span class="n">i</span><span class="p">);</span> <span class="p">}</span>
 
-<h3 id="31-固定步内的开始取消与完成">3.1 固定步内的开始、取消与完成</h3>
+    <span class="kt">bool</span> <span class="nf">set</span><span class="p">(</span><span class="kt">int</span> <span class="n">i</span><span class="p">,</span> <span class="n">Id</span> <span class="n">value</span><span class="p">)</span> <span class="p">{</span>
+        <span class="k">if</span> <span class="p">(</span><span class="n">get</span><span class="p">(</span><span class="n">i</span><span class="p">)</span> <span class="o">==</span> <span class="n">value</span><span class="p">)</span> <span class="k">return</span> <span class="nb">false</span><span class="p">;</span>
+        <span class="k">if</span> <span class="p">(</span><span class="n">data</span><span class="p">.</span><span class="n">use_count</span><span class="p">()</span> <span class="o">!=</span> <span class="mi">1</span><span class="p">)</span> <span class="n">data</span> <span class="o">=</span> <span class="n">std</span><span class="o">::</span><span class="n">make_shared</span><span class="o">&lt;</span><span class="n">Cells</span><span class="o">&gt;</span><span class="p">(</span><span class="o">*</span><span class="n">data</span><span class="p">);</span>
+        <span class="n">data</span><span class="o">-&gt;</span><span class="n">at</span><span class="p">(</span><span class="n">i</span><span class="p">)</span> <span class="o">=</span> <span class="n">value</span><span class="p">;</span>
+        <span class="k">return</span> <span class="nb">true</span><span class="p">;</span>
+    <span class="p">}</span>
+<span class="p">};</span>
 
-<p>服务器会先接收请求并排队。等权威逻辑步开始，<code class="language-plaintext highlighter-rouge">VoxelWorldReplicationServer.cpp:1251 OnAuthorityTickBegin</code> 才把请求交给编辑逻辑。收到数据包和实际修改方块可以落在不同的帧。</p>
-
-<p><code class="language-plaintext highlighter-rouge">MiniBlock2/World/BlockWorld.cpp:213 Tick</code> 只在权威世界推进方块模拟。<code class="language-plaintext highlighter-rouge">MiniBlock2/World/LevelTicker.h:13 Advance</code> 每满 50 毫秒走一步，一次最多追赶 10 步，达到上限就清掉剩余积压。没有积压时，一帧 16 毫秒可以走零步，一帧 160 毫秒可以走三步。地形物理在这个循环外更新，即使本帧走了三步，地形物理的这次更新入口也只调用一次。</p>
-
-<p>正常挖掘需要等多久？<code class="language-plaintext highlighter-rouge">VoxelWorldEditAuthority.cpp:85 ComputeDestroyTicks</code> 读取方块硬度，缺少定义时用 1，非有限值或小于 0.05 的值按 0.05 处理。等待步数为 <code class="language-plaintext highlighter-rouge">ceil(修正后的硬度 × 20)</code>。假设这块石头的硬度是 1.25，开始于第 200 步，至少要等 25 步。</p>
-
-<table>
-  <thead>
-    <tr>
-      <th>权威逻辑步</th>
-      <th>玩家动作</th>
-      <th>服务器掌握的事实</th>
-      <th>P 的状态</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td>200</td>
-      <td>开始挖 P</td>
-      <td>记录位置、完整状态编号、起点 200 和时长 25，可回成功</td>
-      <td>石头</td>
-    </tr>
-    <tr>
-      <td>224</td>
-      <td>尝试完成</td>
-      <td>已等 24 步，时间不足，拒绝</td>
-      <td>石头</td>
-    </tr>
-    <tr>
-      <td>225</td>
-      <td>携带新序号再次完成</td>
-      <td>若交互仍有效、位置和完整状态编号相同，允许写入</td>
-      <td>写入成功后为空气</td>
-    </tr>
-  </tbody>
-</table>
-
-<p><code class="language-plaintext highlighter-rouge">VoxelWorldEditAuthority.cpp:100 HandleDestroy</code> 还处理两个容易漏掉的分支。取消会删除进度并返回成功，墙仍完好。即时破坏只有在策略允许时才直接走 <code class="language-plaintext highlighter-rouge">TryDestroy</code>。普通挖掘比较的是开始和完成时的完整状态编号，因此把同一类型的窗框转个方向也能让完成检查失败。</p>
-
-<p>为什么第 225 步要用新序号？<code class="language-plaintext highlighter-rouge">VoxelWorldEditAuthority.cpp:159 Process</code> 先调用 <code class="language-plaintext highlighter-rouge">AcceptSequence</code>，再检查挖掘条件。第 224 步虽然没挖掉石头，那个序号已经被接收。原样重发会先被序号检查拦下。</p>
-
-<h3 id="32-挖掘和批量填充怎样判断成功">3.2 挖掘和批量填充怎样判断成功</h3>
-
-<p>如果把上面的场景换成建造工具批量开窗，接口的成功条件也跟着变了。</p>
-
-<table>
-  <thead>
-    <tr>
-      <th>入口</th>
-      <th>实际检查</th>
-      <th>返回值能说明什么</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td>普通挖掘完成</td>
-      <td>匹配进度、位置、状态和时间，再写空气</td>
-      <td>当前完成请求是否被接受</td>
-    </tr>
-    <tr>
-      <td>即时破坏</td>
-      <td>检查目标有内容，再写空气</td>
-      <td>此次直接破坏是否通过入口检查</td>
-    </tr>
-    <tr>
-      <td><code class="language-plaintext highlighter-rouge">SetBlock</code></td>
-      <td>把一个坐标当成起止相同的填充区域</td>
-      <td>是否有一格计入有效修改</td>
-    </tr>
-    <tr>
-      <td><code class="language-plaintext highlighter-rouge">FillBlocksState</code></td>
-      <td>逐格取已加载区块，修改后回读</td>
-      <td>满足条件的实际修改数</td>
-    </tr>
-  </tbody>
-</table>
-
-<p><code class="language-plaintext highlighter-rouge">VoxelWorldEdit.cpp:86 SetLoadedBlockState</code> 对填充操作做了额外回读。移除和放置回调能再次修改同一个位置，甚至让区块退出世界。下面的伪代码省略了坐标规范化和注册检查。</p>
-
-<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>旧状态 = 从已加载区块读 P
-若旧状态不可用或已经等于目标，跳过
-被替换值 = 写入 P
-最终状态 = 从世界重新查询 P
-计为一次修改 = 被替换值等于旧状态
-             且最终状态有效、不同于旧状态
-             且最终方块 ID 等于目标方块 ID
+<span class="k">using</span> <span class="n">World</span> <span class="o">=</span> <span class="n">std</span><span class="o">::</span><span class="n">map</span><span class="o">&lt;</span><span class="n">Key</span><span class="p">,</span> <span class="n">Section</span><span class="o">&gt;</span><span class="p">;</span>
+<span class="n">World</span> <span class="nf">makeWall</span><span class="p">()</span> <span class="p">{</span>
+    <span class="n">World</span> <span class="n">world</span><span class="p">;</span>
+    <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">x</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">x</span> <span class="o">&lt;</span> <span class="mi">32</span><span class="p">;</span> <span class="o">++</span><span class="n">x</span><span class="p">)</span>
+        <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">y</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">y</span> <span class="o">&lt;</span> <span class="n">Edge</span><span class="p">;</span> <span class="o">++</span><span class="n">y</span><span class="p">)</span> <span class="p">{</span>
+            <span class="k">const</span> <span class="n">Cell</span> <span class="n">c</span> <span class="o">=</span> <span class="n">locate</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="mi">8</span><span class="p">);</span>
+            <span class="n">world</span><span class="p">[</span><span class="n">c</span><span class="p">.</span><span class="n">key</span><span class="p">].</span><span class="n">set</span><span class="p">(</span><span class="n">c</span><span class="p">.</span><span class="n">index</span><span class="p">,</span> <span class="n">Stone</span><span class="p">);</span>
+        <span class="p">}</span>
+    <span class="k">return</span> <span class="n">world</span><span class="p">;</span>
+<span class="p">}</span>
 </code></pre></div></div>
 
-<p>这也说明为何填充计数正确，窗框朝向仍有出错的余地。最后一步核对的是方块 ID。若要求窗框朝外，还得核对最终状态里的朝向。</p>
+<p><code class="language-plaintext highlighter-rouge">makeWall</code> 可以创建新段。普通查询要用 <code class="language-plaintext highlighter-rouge">find</code> 或 <code class="language-plaintext highlighter-rouge">at</code>。若查询 B 时顺手用 <code class="language-plaintext highlighter-rouge">world[Q.key]</code> 生成一个全零数组，系统会立刻失去区分“邻区没到”和“隔壁确实是空气”的能力。</p>
 
-<p>把高度固定，X、Z 都从 0 到 31，填充正好覆盖四个区块。假设三个区块已加载，第四个始终缺失，其余每格都符合修改条件。<code class="language-plaintext highlighter-rouge">VoxelWorldEdit.cpp:120 FillBlocksState</code> 会跳过缺失区块，返回 <code class="language-plaintext highlighter-rouge">3 × 16 × 16 = 768</code>。已经写入的 768 格地板会保留。需要整块地板同时出现的建造工具，还得设计就绪检查和补齐策略。</p>
+<p>写时复制保证读者的内容稳定。它能安全工作的前提是快照的获取和活动指针的替换由同一线程串行执行，后台只能保有不可变引用。允许并发获取快照的系统要把检查、复制和修改放在同一写锁内，读者也要在对应的读锁内提取引用。只检查一次引用计数就放开写锁，读者仍可能在改写前闯进来。</p>
 
-<h3 id="33-开窗这帧主线程和后台任务怎样交接">3.3 开窗这帧，主线程和后台任务怎样交接</h3>
+<p>移除时先通知物理，再把区块从活动表摘除，停止实例更新，延迟回收。调度器分批处理卸载。需要保存的记录等生成收尾后再提取快照，提交失败就保留记录重试，已受理则允许记录退出。玩家此时折返，可能直接取回尚在等待卸载的对象。第 6 章会用另一个进程排除这种命中。</p>
 
-<p>假设房主的世界既处理远端请求，又绑定了本地相机。第 225 步把 P 写成空气，能赶上这一帧的画面吗？先按 <code class="language-plaintext highlighter-rouge">VoxelWorld.cpp:324 TickWorld</code> 和 <code class="language-plaintext highlighter-rouge">BlockWorld.cpp:235 RunAuthorityTick</code> 排出主线程的执行顺序。</p>
+<h2 id="3-挖掘请求与权威写入">3. 挖掘请求与权威写入</h2>
 
-<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>主线程 · 房主
-  收取请求 → 推进区块调度，执行安装队列
-  每个权威逻辑步
-    校验操作序号 → 处理编辑 → 排入回执
-    方块调度 → 流体 → 随机更新 → 位置实例
-    处理延迟回收 → 收集区块变化
-  地形物理 → 发起构建，处理完成队列
-  复制端点 → 再收集变化，推进快照与发送
-  绑定相机时 → 渲染器安排编译，消费上传队列
+<h3 id="31-固定步与帧调度">3.1 固定步与帧调度</h3>
+
+<p>假设房主在逻辑步 200 接受开始请求，石头硬度为 1.25，正常挖完需要 25 步。第 225 步写入空气时，渲染线程手里仍可能是第 224 步的墙。比较两份记录前，先把逻辑步、渲染帧和异步任务的时钟分开。</p>
+
+<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>主线程 · 每帧
+┌ 收取消息 → 推进区块调度 → 安装已经返回的区块
+│   ┌ 权威端每个固定步，远端副本跳过
+│   │ 校验操作并排入回执 → 定时方块 → 流体 → 随机更新
+│   └ 实例更新 → 延迟释放 → 收集区块变化
+│ 地形物理启动构建 → 消费已完成结果
+└ 再收集变化并安排发送 → 更新环境 → 有渲染需求时编译与上传
 </code></pre></div></div>
 
-<p><strong>同一帧内，主线程刚发出任务，就可能开始处理前几帧的结果。</strong> 这一帧能否提交新窗沿，取决于相关段是否已进入编译、是否编完，以及上传队列是否轮到它。下面按常规多线程配置，分别看后台读什么、结果由谁应用。</p>
+<p>一秒走 20 步。初始余量为零，连续两帧耗时 30 ms 和 90 ms，第一帧不走，第二帧走两步并留下 20 ms。每帧最多追赶 10 步，触顶即清空余量。这样能限制超长帧带来的连锁开销，也会让模拟时间落后于现实。地形物理放在循环外，即使一帧补了 10 步，这里也只处理一次结果队列。</p>
 
-<table>
-  <thead>
-    <tr>
-      <th>工作</th>
-      <th>后台任务</th>
-      <th>结果在哪里生效</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td>装入 B</td>
-      <td>按坐标读档，依次满足生成阶段的依赖</td>
-      <td>回调把安装操作排队，主线程执行 <code class="language-plaintext highlighter-rouge">AddChunk</code>，随后释放队列持有的数据引用</td>
-    </tr>
-    <tr>
-      <td>窗沿</td>
-      <td>用本段和邻域的只读快照生成网格</td>
-      <td>主线程从上传队列取回 <code class="language-plaintext highlighter-rouge">RenderSection</code>，提交网格</td>
-    </tr>
-    <tr>
-      <td>碰撞</td>
-      <td>读取带版本的碰撞快照，生成形状列表</td>
-      <td>主线程处理完成队列，校验后更新物理场景</td>
-    </tr>
-    <tr>
-      <td>远端 A</td>
-      <td>解码收到的完整快照</td>
-      <td>远端主线程核对请求与同步上下文，再安装或替换区块</td>
-    </tr>
-    <tr>
-      <td>存档</td>
-      <td>将保存时提取的快照编码为字节</td>
-      <td>专用 I/O 线程按坐标写入区域文件。选择同步等待时，调用方会阻塞</td>
-    </tr>
-  </tbody>
-</table>
+<figure style="max-width:620px;margin:1.5em auto">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 552 450" width="100%" role="img" aria-label="主线程发起区块加载与重建，后台把结果送回主线程的安装、上传和碰撞队列。保存时由后台编码，I/O 线程负责写入和刷新。">
+  <rect width="552" height="450" rx="12" fill="#f5f7fa" />
+  <g font-family="sans-serif" text-anchor="middle" font-size="19" fill="#22374b">
+    <path d="M64 52V436" stroke="#849bb1" stroke-width="2" stroke-dasharray="6 5" />
+    <rect x="9" y="12" width="110" height="40" rx="7" fill="#375974" />
+    <text x="64" y="39" fill="#fff" font-weight="bold">主线程</text>
+    <path d="M276 52V436" stroke="#849bb1" stroke-width="2" stroke-dasharray="6 5" />
+    <rect x="221" y="12" width="110" height="40" rx="7" fill="#075f58" />
+    <text x="276" y="39" fill="#fff" font-weight="bold">后台任务</text>
+    <path d="M488 52V436" stroke="#849bb1" stroke-width="2" stroke-dasharray="6 5" />
+    <rect x="433" y="12" width="110" height="40" rx="7" fill="#375974" />
+    <text x="488" y="39" fill="#fff" font-weight="bold">I/O 线程</text>
+    <text x="170" y="88">安排读档或生成</text>
+    <path d="M64 99H268" stroke="#075f58" stroke-width="2.5" fill="none" />
+    <path d="M276 99l-12 -6v12z" fill="#075f58" />
+    <text x="170" y="142">排入区块安装队列</text>
+    <path d="M276 153H72" stroke="#375974" stroke-width="2.5" fill="none" />
+    <path d="M64 153l12 -6v12z" fill="#375974" />
+    <text x="170" y="196">提交重建快照</text>
+    <path d="M64 207H268" stroke="#075f58" stroke-width="2.5" fill="none" />
+    <path d="M276 207l-12 -6v12z" fill="#075f58" />
+    <text x="170" y="250">网格和碰撞分别交付</text>
+    <path d="M276 261H72" stroke="#375974" stroke-width="2.5" fill="none" />
+    <path d="M64 261l12 -6v12z" fill="#375974" />
+    <text x="170" y="304">提交存档快照</text>
+    <path d="M64 315H268" stroke="#075f58" stroke-width="2.5" fill="none" />
+    <path d="M276 315l-12 -6v12z" fill="#075f58" />
+    <text x="382" y="358">编码后排队写入</text>
+    <path d="M276 369H480" stroke="#075f58" stroke-width="2.5" fill="none" />
+    <path d="M488 369l-12 -6v12z" fill="#075f58" />
+    <rect x="116" y="392" width="320" height="26" fill="#f5f7fa" />
+    <text x="276" y="412">同步等待时返回刷新结果</text>
+    <path d="M488 423H72" stroke="#375974" stroke-width="2.5" fill="none" />
+    <path d="M64 423l12 -6v12z" fill="#375974" />
+  </g>
+</svg>
+</figure>
 
-<p>顺着一次开窗查耗时，可以在下面三处分别记录任务发出和结果生效的时刻。</p>
+<p>后台返回只能把工作送到下一处队列。记录“玩家多久看到窗”，需要一直跟到首个使用新范围绘制的帧。</p>
 
-<ol>
-  <li><strong>读档与写盘。</strong> <code class="language-plaintext highlighter-rouge">ChunkGenModule.cpp:171 ScheduleChunkLoad</code> 在加载任务里调用 <code class="language-plaintext highlighter-rouge">ReadChunkBytes</code>。写入则从 <code class="language-plaintext highlighter-rouge">ChunkArchive.cpp:23 Save</code> 经 <code class="language-plaintext highlighter-rouge">ChunkIOWorker.cpp:67 SaveAsync</code> 交给编码任务，再由同文件第 444 行的 <code class="language-plaintext highlighter-rouge">IOThreadMain</code> 取出写入请求。</li>
-  <li><strong>构建与生效。</strong> <code class="language-plaintext highlighter-rouge">ViewSection.cpp:201 BeginCompileChunk</code> 派发网格任务，<code class="language-plaintext highlighter-rouge">BlockWorldRenderer.cpp:783 EndCompileRenderSections</code> 取回上传项并调用 <code class="language-plaintext highlighter-rouge">RenderSection.cpp:411 EndCompileMesh</code>。提交上传后还要等实际绘制，才能从屏幕上看到窗。碰撞走另一条队列，见 <code class="language-plaintext highlighter-rouge">TerrainPhysicsSystem.cpp:1056 StartBuilds</code> 和第 262 行的 <code class="language-plaintext highlighter-rouge">Tick</code>。画面已开窗而射线仍击中墙时，先检查哪一版碰撞已经安装。</li>
-  <li><strong>收包与应用。</strong> <code class="language-plaintext highlighter-rouge">VoxelWorldReplicationClient.cpp:406 BeforeWorldTick</code> 处理接收端工作。第 520 行的 <code class="language-plaintext highlighter-rouge">PumpDecodeCompletions</code> 会淘汰已失效的解码结果。排查窗口迟迟不出现，至少分开记录消息到达、区块安装和网格上传三个时刻。</li>
-</ol>
+<h3 id="32-操作序号与完成条件">3.2 操作序号与完成条件</h3>
 
-<h2 id="4-一格变化怎样影响网格光照与碰撞">4. 一格变化怎样影响网格、光照与碰撞</h2>
+<p>服务器按玩家限制队列里的请求数，分别维护最大已见操作序号和一份挖掘进度。参考配置最多让同一玩家积压 64 个待处理请求。进入逻辑步后先检查序号非零且递增，再检查动作、朝向、是否已进入世界、目标是否已加载且在发送范围内，以及到 <code class="language-plaintext highlighter-rouge">(15.5, 8.5, 8.5)</code> 的距离。取消进度可以直接处理。B 的缺席不会使 A 自动失去编辑资格。</p>
 
-<p>现在跟着第 225 步的写入往下走。只有 P 从石头变成了空气，但画面和碰撞都要重新看一遍周围的格子。</p>
+<p>实验用 <code class="language-plaintext highlighter-rouge">allowed</code> 传入服务端的交互检查结果，硬度来自定义表，缺省为 1。非有限值或不足 0.05 的硬度统一按 0.05 处理，至少耗费一个逻辑步。进度绑定开始时的完整状态。收到完成请求时重新读世界，客户端提交的用时不参与计算。</p>
 
-<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>LevelAccessor  找到 A，检查高度
-  └─ Chunk     找到第 0 段，记录写入前是否为空
-       └─ ChunkSection  替换索引 2191 的状态，通知已挂接的变更跟踪器
-     Chunk     更新高度图和光照，执行移除或添加回调，通知渲染，记为需要保存
-LevelAccessor  根据标志处理更新和邻居通知
-  └─ BlockWorld  通知区块提供者和地形物理系统
+<div class="language-cpp highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="k">enum</span> <span class="k">class</span> <span class="nc">Action</span> <span class="p">{</span> <span class="n">Start</span><span class="p">,</span> <span class="n">Cancel</span><span class="p">,</span> <span class="n">Finish</span> <span class="p">};</span>
+
+<span class="k">struct</span> <span class="nc">Dig</span> <span class="p">{</span>
+    <span class="n">Id</span> <span class="n">last</span> <span class="o">=</span> <span class="mi">0</span><span class="p">,</span> <span class="n">state</span> <span class="o">=</span> <span class="n">Air</span><span class="p">;</span>
+    <span class="n">Tick</span> <span class="n">start</span> <span class="o">=</span> <span class="mi">0</span><span class="p">,</span> <span class="n">wait</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+    <span class="n">std</span><span class="o">::</span><span class="n">optional</span><span class="o">&lt;</span><span class="n">Cell</span><span class="o">&gt;</span> <span class="n">target</span><span class="p">;</span>
+
+    <span class="kt">bool</span> <span class="n">handle</span><span class="p">(</span><span class="n">World</span><span class="o">&amp;</span> <span class="n">w</span><span class="p">,</span> <span class="n">Id</span> <span class="n">seq</span><span class="p">,</span> <span class="n">Tick</span> <span class="n">now</span><span class="p">,</span> <span class="n">Action</span> <span class="n">a</span><span class="p">,</span> <span class="n">Cell</span> <span class="n">c</span><span class="p">,</span>
+                <span class="kt">bool</span> <span class="n">allowed</span><span class="p">,</span> <span class="kt">float</span> <span class="n">hardness</span> <span class="o">=</span> <span class="mf">1.0f</span><span class="p">)</span> <span class="p">{</span>
+        <span class="k">if</span> <span class="p">(</span><span class="n">seq</span> <span class="o">==</span> <span class="mi">0</span> <span class="o">||</span> <span class="n">seq</span> <span class="o">&lt;=</span> <span class="n">last</span><span class="p">)</span> <span class="k">return</span> <span class="nb">false</span><span class="p">;</span>
+        <span class="n">last</span> <span class="o">=</span> <span class="n">seq</span><span class="p">;</span>
+        <span class="k">if</span> <span class="p">(</span><span class="n">a</span> <span class="o">==</span> <span class="n">Action</span><span class="o">::</span><span class="n">Cancel</span><span class="p">)</span> <span class="p">{</span>
+            <span class="n">target</span><span class="p">.</span><span class="n">reset</span><span class="p">();</span>
+            <span class="k">return</span> <span class="nb">true</span><span class="p">;</span>
+        <span class="p">}</span>
+        <span class="k">auto</span> <span class="n">it</span> <span class="o">=</span> <span class="n">w</span><span class="p">.</span><span class="n">find</span><span class="p">(</span><span class="n">c</span><span class="p">.</span><span class="n">key</span><span class="p">);</span>
+        <span class="k">if</span> <span class="p">(</span><span class="o">!</span><span class="n">allowed</span> <span class="o">||</span> <span class="n">it</span> <span class="o">==</span> <span class="n">w</span><span class="p">.</span><span class="n">end</span><span class="p">()</span> <span class="o">||</span> <span class="n">c</span><span class="p">.</span><span class="n">index</span> <span class="o">&lt;</span> <span class="mi">0</span> <span class="o">||</span> <span class="n">c</span><span class="p">.</span><span class="n">index</span> <span class="o">&gt;=</span> <span class="n">Count</span><span class="p">)</span>
+            <span class="k">return</span> <span class="nb">false</span><span class="p">;</span>
+        <span class="k">const</span> <span class="n">Id</span> <span class="n">id</span> <span class="o">=</span> <span class="n">it</span><span class="o">-&gt;</span><span class="n">second</span><span class="p">.</span><span class="n">get</span><span class="p">(</span><span class="n">c</span><span class="p">.</span><span class="n">index</span><span class="p">);</span>
+        <span class="k">if</span> <span class="p">(</span><span class="n">id</span> <span class="o">==</span> <span class="n">Air</span><span class="p">)</span> <span class="k">return</span> <span class="nb">false</span><span class="p">;</span>
+        <span class="k">if</span> <span class="p">(</span><span class="n">a</span> <span class="o">==</span> <span class="n">Action</span><span class="o">::</span><span class="n">Start</span><span class="p">)</span> <span class="p">{</span>
+            <span class="k">if</span> <span class="p">(</span><span class="o">!</span><span class="n">std</span><span class="o">::</span><span class="n">isfinite</span><span class="p">(</span><span class="n">hardness</span><span class="p">)</span> <span class="o">||</span> <span class="n">hardness</span> <span class="o">&lt;</span> <span class="mf">0.05f</span><span class="p">)</span> <span class="n">hardness</span> <span class="o">=</span> <span class="mf">0.05f</span><span class="p">;</span>
+            <span class="k">const</span> <span class="k">auto</span> <span class="n">steps</span> <span class="o">=</span> <span class="n">std</span><span class="o">::</span><span class="n">ceil</span><span class="p">(</span><span class="n">hardness</span> <span class="o">*</span> <span class="mf">20.0f</span><span class="p">);</span>
+            <span class="k">if</span> <span class="p">(</span><span class="n">steps</span> <span class="o">&gt;=</span> <span class="n">std</span><span class="o">::</span><span class="n">ldexp</span><span class="p">(</span><span class="mf">1.0</span><span class="p">,</span> <span class="mi">64</span><span class="p">))</span> <span class="k">return</span> <span class="nb">false</span><span class="p">;</span>
+            <span class="n">target</span> <span class="o">=</span> <span class="n">c</span><span class="p">;</span>
+            <span class="n">state</span> <span class="o">=</span> <span class="n">id</span><span class="p">;</span>
+            <span class="n">start</span> <span class="o">=</span> <span class="n">now</span><span class="p">;</span>
+            <span class="n">wait</span> <span class="o">=</span> <span class="k">static_cast</span><span class="o">&lt;</span><span class="n">Tick</span><span class="o">&gt;</span><span class="p">(</span><span class="n">steps</span><span class="p">);</span>
+            <span class="k">return</span> <span class="nb">true</span><span class="p">;</span>
+        <span class="p">}</span>
+        <span class="k">if</span> <span class="p">(</span><span class="n">a</span> <span class="o">!=</span> <span class="n">Action</span><span class="o">::</span><span class="n">Finish</span> <span class="o">||</span> <span class="o">!</span><span class="n">target</span> <span class="o">||</span> <span class="n">target</span><span class="o">-&gt;</span><span class="n">key</span> <span class="o">!=</span> <span class="n">c</span><span class="p">.</span><span class="n">key</span> <span class="o">||</span>
+            <span class="n">target</span><span class="o">-&gt;</span><span class="n">index</span> <span class="o">!=</span> <span class="n">c</span><span class="p">.</span><span class="n">index</span> <span class="o">||</span> <span class="n">id</span> <span class="o">!=</span> <span class="n">state</span> <span class="o">||</span>
+            <span class="n">now</span> <span class="o">&lt;</span> <span class="n">start</span> <span class="o">||</span> <span class="n">now</span> <span class="o">-</span> <span class="n">start</span> <span class="o">&lt;</span> <span class="n">wait</span><span class="p">)</span> <span class="k">return</span> <span class="nb">false</span><span class="p">;</span>
+        <span class="n">target</span><span class="p">.</span><span class="n">reset</span><span class="p">();</span>
+        <span class="k">return</span> <span class="n">it</span><span class="o">-&gt;</span><span class="n">second</span><span class="p">.</span><span class="n">set</span><span class="p">(</span><span class="n">c</span><span class="p">.</span><span class="n">index</span><span class="p">,</span> <span class="n">Air</span><span class="p">);</span>
+    <span class="p">}</span>
+<span class="p">};</span>
 </code></pre></div></div>
 
-<p><code class="language-plaintext highlighter-rouge">MiniBlock2/Core/ChunkSection.cpp:80 SetBlockState</code> 在新旧值不同时才记录变化。后台任务若仍持有旧表，安全写入路径在写锁内调用 <code class="language-plaintext highlighter-rouge">MiniBlock2/Utils/PalettedTable.h:730 EnsureUniqueForWrite</code>，引用计数大于一就先复制。旧任务读到的仍是一面完整的墙，新的读取者才能看到洞。持续编辑的内存峰值取决于同时存活的快照和复制量。</p>
-
-<h3 id="41-右侧区块没有写入为何仍要补面">4.1 右侧区块没有写入为何仍要补面</h3>
-
-<p>Q 左边的面是否可见取决于 P。<code class="language-plaintext highlighter-rouge">P = 石头</code> 时，两块石头之间的接触面可以省掉。<code class="language-plaintext highlighter-rouge">P = 空气</code> 时，负责 B 的网格构建任务必须重新读取 A 的边界。</p>
-
-<p>在 <code class="language-plaintext highlighter-rouge">MiniBlock2/Core/Chunk.cpp:28 SetBlockState</code> 中，遮光或发光属性变化会触发光照检查，整段从空到非空或反过来还会更新光照系统里的段状态。随后 <code class="language-plaintext highlighter-rouge">NotifyBlockStateChanged</code> 把变化送到渲染器。<code class="language-plaintext highlighter-rouge">MiniBlock2/Rendering/BlockWorldRenderer.cpp:809 SetBlocksDirty</code> 把修改盒向三个轴各扩一格，再枚举覆盖的段。</p>
-
 <table>
   <thead>
     <tr>
-      <th>轴</th>
-      <th>扩展后的坐标</th>
-      <th>涉及的段</th>
+      <th style="text-align: right">权威步</th>
+      <th style="text-align: right">序号</th>
+      <th>请求</th>
+      <th>服务器处理后的状态</th>
     </tr>
   </thead>
   <tbody>
     <tr>
-      <td>X</td>
-      <td>14 到 16</td>
-      <td>0 和 1</td>
-    </tr>
-    <tr>
-      <td>Y</td>
-      <td>7 到 9</td>
-      <td>0</td>
-    </tr>
-    <tr>
-      <td>Z</td>
-      <td>7 到 9</td>
-      <td>0</td>
-    </tr>
-  </tbody>
-</table>
-
-<p>共涉及两个候选段。P 所在段删掉旧几何，Q 所在段补上左侧面。光照后续传播还会带来其他更新，因此这两个段只描述这次直接通知。</p>
-
-<p><strong>如果开窗时 B 还没装进来呢？</strong> 把相机固定在能看见窗沿的位置，让 A 先装好并完成挖掘，再放行 B。此时可以追两次不同的通知。</p>
-
-<ol>
-  <li><strong>改 P 时。</strong> <code class="language-plaintext highlighter-rouge">SetBlocksDirty</code> 算出了包括 B 在内的范围。若此时拿不到 B 的区块数据，这个范围本身无法生成 Q 的面。</li>
-  <li><strong>装 B 时。</strong> <code class="language-plaintext highlighter-rouge">BlockWorld.cpp:276</code> 在 <code class="language-plaintext highlighter-rouge">AddChunk</code> 末尾主动调用 <code class="language-plaintext highlighter-rouge">SetChunkDirty</code>。渲染器已激活时，<code class="language-plaintext highlighter-rouge">BlockWorldRenderer.cpp:834</code> 会把 B 整列有效段重新标脏，触发可见性收集。B 进入编译后，<code class="language-plaintext highlighter-rouge">ViewSection.cpp:210</code> 以 B 为中心取半径 1 的邻域，<code class="language-plaintext highlighter-rouge">ChunkRenderRegion.cpp:342</code> 从可取得的区块采集快照。</li>
-</ol>
-
-<p>只要此时 A 仍可读，快照里的 P 已为空气，B 就有了补出 Q 左侧面的数据。这个对照实验中不要移动相机或再敲一次墙，否则会引入额外的刷新机会。</p>
-
-<p>光照也有自己的调度时机。<code class="language-plaintext highlighter-rouge">ChunkMap.cpp:497 Tick</code> 在处理完区块调度和卸载后尝试推进光照，<code class="language-plaintext highlighter-rouge">ThreadedLightSystem.cpp:81 TryScheduleUpdate</code> 在多线程配置下派发后台工作，启用单线程生成时直接执行。窗沿已经补齐、亮度还没变时，可以单独检查光照任务。</p>
-
-<p>这里很容易把“补面”和“通知邻居执行玩法行为”混为一谈。<code class="language-plaintext highlighter-rouge">MiniBlock2/Core/MiniBlockCommon.h:175 kBlockFlagUpdateRemoveAdd</code> 包含更新、移除和添加标志，默认填充标志还包含 <code class="language-plaintext highlighter-rouge">kBlockFlagNotifyNeighbor</code>。<code class="language-plaintext highlighter-rouge">MiniBlock2/World/LevelAccessor.cpp:129 SetBlockState</code> 根据这个额外位调用邻居行为。<strong>挖掉石头后，旁边的石头需要补面，即便这次写入没有要求逐个执行邻居行为。</strong> 检查围栏连接和检查窗沿漏面要沿不同路径排查。</p>
-
-<h3 id="42-补墙后怎样拒绝迟到的碰撞结果">4.2 补墙后怎样拒绝迟到的碰撞结果</h3>
-
-<p><code class="language-plaintext highlighter-rouge">MiniBlock2/Physic/Terrain/TerrainPhysicsSystem.cpp:93 GetCollisionSignature</code> 取出碰撞形状、是否整格和由摩擦系数得到的物理材质标识。把灰砖刷成红砖，如果这三项都不变，碰撞更新就能提前结束。把石头改成空气时，系统枚举受影响的段，在仍受关注的区域安排重建。</p>
-
-<p>设开窗时，这一段的碰撞内容版本升到 41，后台任务取走了这份快照。玩家立即补墙，版本升到 42。此时即便先前的任务顺利完成，它给出的形状也只适用于开窗时的墙。</p>
-
-<table>
-  <thead>
-    <tr>
-      <th>交付时要问的问题</th>
-      <th>能拦住哪类过期结果</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td>还有对象需要这段碰撞吗</td>
-      <td>玩家已经走远</td>
-    </tr>
-    <tr>
-      <td>任务属于当前世界代次吗</td>
-      <td>关闭地图后又打开了同名地图</td>
-    </tr>
-    <tr>
-      <td>请求代次相同吗</td>
-      <td>同一段取消构建后又发起新请求</td>
-    </tr>
-    <tr>
-      <td>内容版本相同吗</td>
-      <td>在原地连续开窗、补墙</td>
-    </tr>
-  </tbody>
-</table>
-
-<p>四项条件来自 <code class="language-plaintext highlighter-rouge">MiniBlock2/Physic/Terrain/TerrainPhysicsTypes.cpp:92 CanAccept</code>。实际安装处 <code class="language-plaintext highlighter-rouge">MiniBlock2/Physic/Terrain/TerrainPhysicsSystem.cpp:485 CompleteBuild</code> 还会检查段记录是否仍存在、数据能否读取、构建是否成功。这里有三种很不一样的结果。</p>
-
-<ol>
-  <li><strong>版本过期。</strong> 41 与 42 不符，丢弃旧结果，按当前需求安排最新工作。</li>
-  <li><strong>构建失败。</strong> 在仍有需求且可读时安排重试。没有现成碰撞体时还会尝试建立临时地面。</li>
-  <li><strong>成功且形状列表为空。</strong> 清除旧碰撞体和临时地面，把这一段记为已就绪且为空。只挖一扇窗通常还剩墙，拆空整段才适合验证这个分支。</li>
-</ol>
-
-<p>快照保护读取过程，安装检查保护当前世界。复现“已经补墙，射线却仍能穿过”时，要同时记录取快照和安装两处的版本。只统计后台成功次数，看不出哪一版最终生效。</p>
-
-<h2 id="5-远端玩家怎样补上缺失的区块版本">5. 远端玩家怎样补上缺失的区块版本</h2>
-
-<p>站在墙对面的玩家既没有按挖掘键，也不需要知道挖了多久。他需要知道的是 A 里哪一格变了，以及这条消息能不能接在手里的区块版本后面。</p>
-
-<h3 id="51-编辑回执与区块增量走两条路径">5.1 编辑回执与区块增量走两条路径</h3>
-
-<p><code class="language-plaintext highlighter-rouge">VoxelWorldEditAuthority.cpp:144 QueueAck</code> 把带操作序号和接受结果的回执排给请求方。另一条路径从区块变更集开始。<code class="language-plaintext highlighter-rouge">VoxelWorldReplicationServer.cpp:979 QueueChangedChunks</code> 取出变化，以区块为单位推进复制版本，再根据接收方的进度选择增量或完整同步。一个变更集可以包含许多格，挖掘请求的序号和区块版本各自递增。</p>
-
-<p><code class="language-plaintext highlighter-rouge">OnAuthorityTickEnd</code> 在逻辑步末收集变化，<code class="language-plaintext highlighter-rouge">AfterWorldTick</code> 在整次世界更新后还会再收集一次（同文件第 1307、1177 行）。只有取到变更集的区块才在这里推进版本。</p>
-
-<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>发起者             权威世界                         观察者
-开始挖 P    →      记下第 200 步
-收到成功    ←      回执对应开始请求                  仍持有 A 的版本 100
-完成挖 P    →      第 225 步把 P 写成空气
-收到成功    ←      回执对应完成请求
-                   收集 A 的变化，版本 100 → 101  →  校验基线与内容
-                                                     写入 P，更新本地网格和碰撞
-</code></pre></div></div>
-
-<p>图中两类消息分行表示各自的职责，网络到达顺序需要另行观察。对于已建立基线的玩家，增量排队失败时服务端会安排重新取得区块。遇到要求完整快照的变更集时，也会根据对方是否已经初始化或正在接收而重新安排同步。</p>
-
-<p>再把第 1 节的 2,191 送到另一端。<code class="language-plaintext highlighter-rouge">VoxelWorldReplicationClient.cpp:1072 ApplyDelta</code> 把单格消息或一批变化解成统一的记录。<code class="language-plaintext highlighter-rouge">MiniBlock2/World/ClientChunkProvider.cpp:212 ApplyRemoteBlockChanges</code> 在主线程检查索引、段高和方块状态。同一次更新里，重复写到同一个段和索引时，后面的值覆盖前面的值。</p>
-
-<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>区块 A 横向原点 = (0, 0)，段高 = 0
-局部 X = 2191 % 16             = 15
-局部 Z = floor(2191 / 16) % 16 = 8
-局部 Y = floor(2191 / 256)     = 8
-世界位置 = (0 + 15, 0 × 16 + 8, 0 + 8) = (15, 8, 8)
-</code></pre></div></div>
-
-<p>远端在自己的世界把 P 写成空气，也会触发本地渲染和物理更新。当 B 已安装、相邻段的更新任务也正常运行时，远端就能根据 A 的变化补上 Q 的左侧面，无需为 Q 伪造一次方块修改。</p>
-
-<h3 id="52-版本不连续和快照未装好时如何恢复">5.2 版本不连续和快照未装好时如何恢复</h3>
-
-<p>先看消息是否仍属于当前这次区块同步。如果客户端已经停止跟踪这个区块，或同步上下文发生了变化，接收端把它记为过期并丢弃。下表假设上下文匹配，每一行都从本地已安装版本 100 独立开始。<code class="language-plaintext highlighter-rouge">VoxelWorldReplicationClient.cpp:1021 HandleDelta</code> 同时检查基线匹配和目标版本连续。</p>
-
-<table>
-  <thead>
-    <tr>
-      <th>收到的消息</th>
-      <th>处理结果</th>
-      <th>原因</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td>100 → 101</td>
-      <td>可以继续校验内容并应用</td>
-      <td>基线相同，向前一版</td>
-    </tr>
-    <tr>
-      <td>103 → 104</td>
-      <td>请求完整同步</td>
-      <td>缺少 100 之后的三次变化</td>
-    </tr>
-    <tr>
-      <td>100 → 102</td>
-      <td>请求完整同步</td>
-      <td>基线正确，目标跳了一版</td>
-    </tr>
-    <tr>
-      <td>100 → 101，局部索引 4096</td>
-      <td>应用失败，重新同步</td>
-      <td>最大合法索引为 4095</td>
-    </tr>
-  </tbody>
-</table>
-
-<p>假如漏掉的消息还改过窗框，直接把 P 写成空气，再把版本抬到 104，就会把一面缺窗框的墙误认成最新版本。</p>
-
-<p>快照正在传输、解码或安装时，还没有可用的基线。允许暂存的阶段会把增量按区块排队。已有 64 条时再来一条，或加入新消息后合计超过 256 KiB，就清空积压并请求完整同步。字节数按载荷加消息对象大小计算（<code class="language-plaintext highlighter-rouge">VoxelWorldReplicationClient.h:224</code>）。</p>
-
-<p>排查远端漏面时，先读 P 的值和安装版本。P 仍是石头就查复制进度，P 已为空气就查 B 的标记、邻居读取和网格上传。</p>
-
-<h2 id="6-快速折返为何不能证明保存成功">6. 快速折返为何不能证明保存成功</h2>
-
-<p>开窗后走出加载范围，等墙消失再回头。即使窗还在，刚才那趟往返也能在没有读取磁盘的情况下完成。</p>
-
-<h3 id="61-从待卸载对象到区域文件">6.1 从待卸载对象到区域文件</h3>
-
-<p><code class="language-plaintext highlighter-rouge">MiniBlock2/World/BlockWorld.cpp:381 RemoveChunk</code> 先通知物理系统，再把区块移出活动表，让它离开世界并延迟回收。负责生成进度的 <code class="language-plaintext highlighter-rouge">ChunkHolder</code> 另有生命周期。玩家马上折返时，<code class="language-plaintext highlighter-rouge">MiniBlock2/World/ChunkMap.cpp:267 UpdateChunkScheduling</code> 可以从待卸载集合取回原对象。</p>
-
-<p>快照已交给存档，折返时还有第二处能读到那扇窗。<code class="language-plaintext highlighter-rouge">MiniBlock2/World/ChunkIOWorker.cpp:30 ReadChunkBytes</code> 会先查同一坐标的待写记录。命中编码好的字节就直接返回，只有快照时会在释放锁后现场编码。没有命中或者现场编码失败，才从区域文件读取。</p>
-
-<table>
-  <thead>
-    <tr>
-      <th>阶段</th>
-      <th>谁持有数据</th>
-      <th>成功后交给谁</th>
-      <th>失败或退出时如何处理</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td>活动区块</td>
-      <td>世界的区块表</td>
-      <td>从活动表移出，延迟释放</td>
-      <td>离开时停止该区块的实例更新</td>
-    </tr>
-    <tr>
-      <td>等待卸载</td>
-      <td>调度器的待卸载集合</td>
-      <td>等生成收尾，把快照交给归档</td>
-      <td>已有区块但保存未受理，保留并重试</td>
-    </tr>
-    <tr>
-      <td>编码与写入</td>
-      <td>存档工作线程和待写记录</td>
-      <td>编码后排队写入区域文件</td>
-      <td>记录失败，等待同步结果</td>
-    </tr>
-    <tr>
-      <td>世界关闭</td>
-      <td>世界管理器</td>
-      <td>停止复制、释放观察者、清理区块提供者</td>
-      <td>检查刷新结果，另查世界是否已注销</td>
-    </tr>
-  </tbody>
-</table>
-
-<p><strong>先开窗再补墙，两份存档快照谁先写？</strong> 假设两次修改后都单独发起保存，同一坐标依次拿到写入版本 7 和 8。版本 8 可能先编码完。<code class="language-plaintext highlighter-rouge">ChunkIOWorker.cpp:308 HandleTask</code> 合并同坐标的待写记录时保留较新版本的字节。如果 8 已经落盘，迟到的 7 会在第 364 行的 <code class="language-plaintext highlighter-rouge">DrainOnePending</code> 中被跳过。这两道检查分别保护等待写入和已经写入的墙。这里的编号只描述本次存档工作线程收到的保存顺序。</p>
-
-<p>关闭世界时也有顺序约束。<code class="language-plaintext highlighter-rouge">VoxelWorld.cpp:206 Shutdown</code> 先让复制端点停工，再销毁观察者，最后关闭区块提供者。复制端点借用了观察者，观察者离开时又要通过提供者撤销票据。倒过来关闭，后面的清理就会找不到所依赖的对象。</p>
-
-<p><strong>等待完成也分两种语义。</strong> <code class="language-plaintext highlighter-rouge">MiniBlock2/World/ChunkMap.cpp:150 SaveAllChunks</code> 在 <code class="language-plaintext highlighter-rouge">flush = true</code> 时会等同步任务，但返回值没有纳入所有后台编码和写入错误。要核对权威世界的保存结果，可以从 <code class="language-plaintext highlighter-rouge">SaveWorldAndWait</code> 追到 <code class="language-plaintext highlighter-rouge">MiniBlock2/World/ChunkMap.cpp:180 SaveAllChunksAndWait</code>。它检查入队结果、同步结果和等待期间的失败计数变化。通过同步与失败计数检查后，才清除这批已受理区块的脏标记。</p>
-
-<p><strong>卸载返回失败，原对象却已经不存在。</strong> <code class="language-plaintext highlighter-rouge">VoxelWorldMgr.cpp:646 UnloadWorld</code> 中，若释放同步世界的步骤失败，会提前返回。若已经进入权威世界的区域刷新阶段，刷新失败只会记下失败结果，后续仍移除映射并销毁对象。应用收到 <code class="language-plaintext highlighter-rouge">false</code> 后直接拿旧指针重试，就混淆了这两个出口。</p>
-
-<p>工程里的 <code class="language-plaintext highlighter-rouge">VoxelWorldUnloadRegionFlushFailureTests.cpp:158 UnloadWorldTearsDownTheWorldWhenRegionFlushFails</code> 构造了不可写的世界，同时断言卸载返回失败、旧世界查找为空、归档键已移除。这是测试代码表达的预期，本次没有运行引擎测试程序。</p>
-
-<h3 id="62-用开窗补墙与重启定位首次分歧">6.2 用开窗、补墙与重启定位首次分歧</h3>
-
-<p>同一堵墙上再选一个内部位置 <code class="language-plaintext highlighter-rouge">(8, 8, 8)</code>，与边界 P 做对照。保持光源、方块类型和相机条件一致。记录世界实例、区块、段高和格子索引，再把操作序号、区块复制版本、碰撞内容版本和存档写入版本分栏记录。这四个编号各有用途，数值相同也不代表同一次更新。</p>
-
-<table>
-  <thead>
-    <tr>
-      <th>操作</th>
-      <th>预期结果</th>
-      <th>首次出现差异时查哪里</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td>在第 200 步开始挖掘</td>
-      <td>成功回执出现，石头仍在</td>
-      <td>查看回执对应的是开始还是完成</td>
-    </tr>
-    <tr>
-      <td>第 225 步完成，停在窗边</td>
-      <td>P 为空气，Q 仍是石头且左侧面可见</td>
-      <td>先读双方 P，再查 B 的更新范围和邻域快照</td>
-    </tr>
-    <tr>
-      <td>固定相机，等 P 变成空气后再安装 B</td>
-      <td>B 编译并上传后，无需再移动相机就能看见 Q 的左侧面</td>
-      <td>查装入时的整列标记，以及 B 首次编译读到的 P</td>
-    </tr>
-    <tr>
-      <td>开窗后立刻补墙</td>
-      <td>旧的开窗碰撞不能覆盖新墙</td>
-      <td>对齐请求代次、内容版本和安装结果</td>
-    </tr>
-    <tr>
-      <td>再开窗，走远折返</td>
-      <td>窗仍在</td>
-      <td>记录是否取回待卸载对象或读到内存快照</td>
-    </tr>
-    <tr>
-      <td>确认保存结果，退出进程并打开同一归档</td>
-      <td>P 仍为空气，Q 仍为石头</td>
-      <td>查入队、编码、区域写入与本次读档结果</td>
-    </tr>
-  </tbody>
-</table>
-
-<p>现在能分别解释开头的三个现象了。开始回执只确认这次挖掘已登记。窗沿漏面要看相邻段是否读到了新的 P。重启后窗户消失要沿着持久化路径找证据，快速折返只能证明那次取回的数据正确。</p>
-
-<h2 id="7-多人同时开窗工作量怎样增长">7. 多人同时开窗，工作量怎样增长</h2>
-
-<p>把墙延长，让三位远端玩家都能看见它。先让他们走近，再同时拆墙，最后一起离开。走近时要算视野里有多少区块，拆墙时要算每批改了多少个不同位置，离开时还要看后台积压了多少数据。下面的数字从代码和假设条件推算，实测时需要分别采集这三段过程。</p>
-
-<h3 id="71-视距翻倍加载和发送范围扩大多少">7.1 视距翻倍，加载和发送范围扩大多少</h3>
-
-<p><code class="language-plaintext highlighter-rouge">MiniBlock2/Core/MiniBlockCommon.h:821 IsChunkInRange</code> 对 X、Z 分别做闭区间判断。设发送半径为 <code class="language-plaintext highlighter-rouge">r</code> 个区块，预加载余量为 <code class="language-plaintext highlighter-rouge">m</code>。假定视野没有被地图边界或配置上限裁掉，发送范围内有 <code class="language-plaintext highlighter-rouge">(2r + 1)²</code> 个坐标，加载范围内有 <code class="language-plaintext highlighter-rouge">[2(r + m) + 1]²</code> 个。这里数的是观察者提出的需求，生成依赖、其他票据和待卸载对象还会影响实际驻留量。</p>
-
-<table>
-  <thead>
-    <tr>
-      <th style="text-align: right">r</th>
-      <th style="text-align: right">m</th>
-      <th style="text-align: right">发送区块数</th>
-      <th style="text-align: right">加载区块数</th>
-      <th style="text-align: right">额外预取</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td style="text-align: right">4</td>
+      <td style="text-align: right">200</td>
       <td style="text-align: right">1</td>
-      <td style="text-align: right">9² = 81</td>
-      <td style="text-align: right">11² = 121</td>
-      <td style="text-align: right">40</td>
+      <td>开始</td>
+      <td>P 仍为石头，要求 <code class="language-plaintext highlighter-rouge">ceil(1.25 × 20) = 25</code> 步</td>
     </tr>
     <tr>
-      <td style="text-align: right">8</td>
-      <td style="text-align: right">1</td>
-      <td style="text-align: right">17² = 289</td>
-      <td style="text-align: right">19² = 361</td>
-      <td style="text-align: right">72</td>
+      <td style="text-align: right">224</td>
+      <td style="text-align: right">2</td>
+      <td>完成</td>
+      <td>差一步，拒绝并保留进度，序号 2 已消费</td>
+    </tr>
+    <tr>
+      <td style="text-align: right">225</td>
+      <td style="text-align: right">2</td>
+      <td>重发</td>
+      <td>重复序号，拒绝</td>
+    </tr>
+    <tr>
+      <td style="text-align: right">225</td>
+      <td style="text-align: right">3</td>
+      <td>完成</td>
+      <td>位置、状态和步数匹配，清除进度并写入空气</td>
     </tr>
   </tbody>
 </table>
 
-<p><strong>沿 X 方向走过一个区块，为什么要检查 306 个坐标，却只新增 17 个？</strong> 以表中第二行为例。<code class="language-plaintext highlighter-rouge">VoxelWorldChunkViewer.cpp:156 ApplySendView</code> 调用 <code class="language-plaintext highlighter-rouge">ChunkTrackingView.h:102 Difference</code>。两个方形相交，代码扫描并集的包围盒，共 <code class="language-plaintext highlighter-rouge">18 × 17 = 306</code> 个坐标。实际进入发送范围的只有最前面一列 17 个，后面也只离开 17 个。留在同一区块且范围没变时，<code class="language-plaintext highlighter-rouge">UpdateView</code> 提前返回。</p>
+<p>取消后必须重新开始。断线要移除这个玩家的队列、进度和序号。启用即时破坏时仍需检查目标和权限，随后可清除进度并直接破坏。实验还限制了极大硬度转整数时的溢出。</p>
 
-<p>三位玩家站在同一区块时，三份加载范围的并集仍是 361 个坐标。三人分散到互不重叠的区域，并集变为 <code class="language-plaintext highlighter-rouge">3 × 361 = 1,083</code> 个。若每个区块恰有 8 个段使用 4 位索引，只算第 1.2 节的索引数组，两种情况约占 <code class="language-plaintext highlighter-rouge">361 × 8 × 2 KiB ≈ 5.64 MiB</code> 和 <code class="language-plaintext highlighter-rouge">16.92 MiB</code>。调色板、光照、实例、网格、碰撞和写时复制保留的旧表都要另算。</p>
+<p>另一个玩家把石头换成木头，完成检查会失败。如果他拆完又放回完全相同的石头，首尾状态相同，靠比较状态看不到中间过程。要求“一动就中断”的玩法可在开始时另存该格的修改计数，完成时同时比较计数。</p>
 
-<p>玩家聚在一起，服务器可以共用地形数据，却仍要维护三份发送进度。假设三个客户端都需要同一列 17 个新坐标，就会触发 51 次进入发送视野的回调。每个客户端实际需要多少字节，还取决于已有基线和缓存。</p>
+<h3 id="33-批量填充的部分成功">3.3 批量填充的部分成功</h3>
 
-<h3 id="72-同样挖掉-144-格为什么跨区块反而能发增量">7.2 同样挖掉 144 格，为什么跨区块反而能发增量</h3>
+<p>写入口检查高度并定位区块，区块再定位段。只有新旧值不同，才登记位置变化、维护高度图和光照、执行移除与添加回调、通知渲染、标记待保存。世界层再通知区块提供者和地形物理。若在段数组上直接改一个整数，后续各系统就失去了更新机会。</p>
 
-<p>从同一堵还没挖过的石墙开始，分别在两个位置开一扇 12 × 12 的窗。每次先恢复原始存档，墙面固定在 <code class="language-plaintext highlighter-rouge">z = 8</code>，洞口从 <code class="language-plaintext highlighter-rouge">y = 2</code> 到 <code class="language-plaintext highlighter-rouge">13</code>。假设两侧都已装好，观察者已有两侧的基线，所有修改都在<strong>相邻两次收集之间</strong>完成。只改普通石头，没有实例、群系等要求完整快照的额外变化，发送队列有余量。</p>
+<p>造墙工具还得处理部分成功。参考路径先验证状态注册，规整闭区间两端，用 64 位求边长，先除后乘检查单次 4,194,304 格的上限。按 X、Z、Y 遍历时每格都重新找区块，因为上一格的回调可能移除了它。下面把范围缩到同一堵墙，验证重复写与缺区块的返回值。</p>
+
+<div class="language-cpp highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="kt">int</span> <span class="nf">fillWall</span><span class="p">(</span><span class="n">World</span><span class="o">&amp;</span> <span class="n">w</span><span class="p">,</span> <span class="n">Id</span> <span class="n">id</span><span class="p">)</span> <span class="p">{</span>
+    <span class="k">if</span> <span class="p">(</span><span class="n">id</span> <span class="o">!=</span> <span class="n">Air</span> <span class="o">&amp;&amp;</span> <span class="n">id</span> <span class="o">!=</span> <span class="n">Stone</span><span class="p">)</span> <span class="k">return</span> <span class="mi">0</span><span class="p">;</span>
+    <span class="kt">int</span> <span class="n">changed</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+    <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">x</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">x</span> <span class="o">&lt;</span> <span class="mi">32</span><span class="p">;</span> <span class="o">++</span><span class="n">x</span><span class="p">)</span>
+        <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">y</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">y</span> <span class="o">&lt;</span> <span class="n">Edge</span><span class="p">;</span> <span class="o">++</span><span class="n">y</span><span class="p">)</span> <span class="p">{</span>
+            <span class="k">const</span> <span class="n">Cell</span> <span class="n">c</span> <span class="o">=</span> <span class="n">locate</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="mi">8</span><span class="p">);</span>
+            <span class="k">auto</span> <span class="n">it</span> <span class="o">=</span> <span class="n">w</span><span class="p">.</span><span class="n">find</span><span class="p">(</span><span class="n">c</span><span class="p">.</span><span class="n">key</span><span class="p">);</span>
+            <span class="k">if</span> <span class="p">(</span><span class="n">it</span> <span class="o">==</span> <span class="n">w</span><span class="p">.</span><span class="n">end</span><span class="p">()</span> <span class="o">||</span> <span class="o">!</span><span class="n">it</span><span class="o">-&gt;</span><span class="n">second</span><span class="p">.</span><span class="n">set</span><span class="p">(</span><span class="n">c</span><span class="p">.</span><span class="n">index</span><span class="p">,</span> <span class="n">id</span><span class="p">))</span> <span class="k">continue</span><span class="p">;</span>
+            <span class="k">auto</span> <span class="n">now</span> <span class="o">=</span> <span class="n">w</span><span class="p">.</span><span class="n">find</span><span class="p">(</span><span class="n">c</span><span class="p">.</span><span class="n">key</span><span class="p">);</span>
+            <span class="k">if</span> <span class="p">(</span><span class="n">now</span> <span class="o">!=</span> <span class="n">w</span><span class="p">.</span><span class="n">end</span><span class="p">()</span> <span class="o">&amp;&amp;</span> <span class="n">now</span><span class="o">-&gt;</span><span class="n">second</span><span class="p">.</span><span class="n">get</span><span class="p">(</span><span class="n">c</span><span class="p">.</span><span class="n">index</span><span class="p">)</span> <span class="o">==</span> <span class="n">id</span><span class="p">)</span> <span class="o">++</span><span class="n">changed</span><span class="p">;</span>
+        <span class="p">}</span>
+    <span class="k">return</span> <span class="n">changed</span><span class="p">;</span>
+<span class="p">}</span>
+</code></pre></div></div>
+
+<p>从 <code class="language-plaintext highlighter-rouge">(0,0,8)</code> 填到 <code class="language-plaintext highlighter-rouge">(31,15,8)</code>，两段原本全空且都在，计数为 512。只安装 A 时是 256，再刷一遍是 0。单格工具只在计数为 1 时报告有修改。实际回调可能旋转窗框，检查最终类型可以通过，检查完整朝向仍会失败。若希望补齐跨区块施工，保存缺失坐标列表，再对失败的格子重试。</p>
+
+<h2 id="4-网格光照与碰撞">4. 网格、光照与碰撞</h2>
+
+<h3 id="41-跨界补面与快照校验">4.1 跨界补面与快照校验</h3>
+
+<p>P 消失后，A 要去掉 P 的几何，B 要增加 Q 朝负 X 的面。只重建 A，玩家就能从窗沿望进墙体内部。保守的做法是把修改包围盒沿三轴各扩一格。P 的 X 范围扩到 14～16，Y、Z 各为 7～9，去重后涉及两个段。若三个轴都在边界，最多涉及八个。</p>
+
+<div class="language-cpp highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span> <span class="n">axisSections</span><span class="p">(</span><span class="kt">int</span> <span class="n">pos</span><span class="p">)</span> <span class="p">{</span>
+    <span class="k">const</span> <span class="k">auto</span> <span class="p">[</span><span class="n">s</span><span class="p">,</span> <span class="n">local</span><span class="p">]</span> <span class="o">=</span> <span class="n">split</span><span class="p">(</span><span class="n">pos</span><span class="p">);</span>
+    <span class="k">if</span> <span class="p">(</span><span class="n">local</span> <span class="o">==</span> <span class="mi">0</span><span class="p">)</span> <span class="k">return</span> <span class="p">{</span><span class="n">s</span> <span class="o">-</span> <span class="mi">1</span><span class="p">,</span> <span class="n">s</span><span class="p">};</span>
+    <span class="k">if</span> <span class="p">(</span><span class="n">local</span> <span class="o">==</span> <span class="n">Edge</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span> <span class="k">return</span> <span class="p">{</span><span class="n">s</span><span class="p">,</span> <span class="n">s</span> <span class="o">+</span> <span class="mi">1</span><span class="p">};</span>
+    <span class="k">return</span> <span class="p">{</span><span class="n">s</span><span class="p">};</span>
+<span class="p">}</span>
+
+<span class="n">std</span><span class="o">::</span><span class="n">set</span><span class="o">&lt;</span><span class="n">Key</span><span class="o">&gt;</span> <span class="n">affected</span><span class="p">(</span><span class="kt">int</span> <span class="n">x</span><span class="p">,</span> <span class="kt">int</span> <span class="n">y</span><span class="p">,</span> <span class="kt">int</span> <span class="n">z</span><span class="p">)</span> <span class="p">{</span>
+    <span class="n">std</span><span class="o">::</span><span class="n">set</span><span class="o">&lt;</span><span class="n">Key</span><span class="o">&gt;</span> <span class="n">result</span><span class="p">;</span>
+    <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">sx</span> <span class="o">:</span> <span class="n">axisSections</span><span class="p">(</span><span class="n">x</span><span class="p">))</span>
+        <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">sy</span> <span class="o">:</span> <span class="n">axisSections</span><span class="p">(</span><span class="n">y</span><span class="p">))</span>
+            <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">sz</span> <span class="o">:</span> <span class="n">axisSections</span><span class="p">(</span><span class="n">z</span><span class="p">))</span>
+                <span class="n">result</span><span class="p">.</span><span class="n">emplace</span><span class="p">(</span><span class="n">sx</span><span class="p">,</span> <span class="n">sy</span><span class="p">,</span> <span class="n">sz</span><span class="p">);</span>
+    <span class="k">return</span> <span class="n">result</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">bool</span> <span class="nf">leftFace</span><span class="p">(</span><span class="k">const</span> <span class="n">Snapshot</span><span class="o">&amp;</span> <span class="n">a</span><span class="p">,</span> <span class="k">const</span> <span class="n">Snapshot</span><span class="o">&amp;</span> <span class="n">b</span><span class="p">)</span> <span class="p">{</span>
+    <span class="k">return</span> <span class="n">b</span><span class="o">-&gt;</span><span class="n">at</span><span class="p">(</span><span class="n">Q</span><span class="p">.</span><span class="n">index</span><span class="p">)</span> <span class="o">==</span> <span class="n">Stone</span> <span class="o">&amp;&amp;</span> <span class="n">a</span><span class="o">-&gt;</span><span class="n">at</span><span class="p">(</span><span class="n">P</span><span class="p">.</span><span class="n">index</span><span class="p">)</span> <span class="o">==</span> <span class="n">Air</span><span class="p">;</span>
+<span class="p">}</span>
+</code></pre></div></div>
+
+<p>这里的 <code class="language-plaintext highlighter-rouge">leftFace</code> 只处理两种整方块。楼梯、玻璃等还需比较接触面的覆盖和材质规则。B 要从半径一圈的区块里取得只读输入。一个简单的防错办法，是在交付时核对实际读取过的所有快照。实验用共享对象身份作比较，旧任务持有强引用，写时复制会让被修改的输入换一份数组。</p>
+
+<div class="language-cpp highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="k">struct</span> <span class="nc">EdgeMesh</span> <span class="p">{</span>
+    <span class="n">Snapshot</span> <span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">;</span>
+    <span class="kt">bool</span> <span class="n">visible</span><span class="p">;</span>
+    <span class="k">static</span> <span class="n">EdgeMesh</span> <span class="n">build</span><span class="p">(</span><span class="k">const</span> <span class="n">World</span><span class="o">&amp;</span> <span class="n">w</span><span class="p">)</span> <span class="p">{</span>
+        <span class="k">auto</span> <span class="n">left</span> <span class="o">=</span> <span class="n">w</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">P</span><span class="p">.</span><span class="n">key</span><span class="p">).</span><span class="n">capture</span><span class="p">(),</span> <span class="n">right</span> <span class="o">=</span> <span class="n">w</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">Q</span><span class="p">.</span><span class="n">key</span><span class="p">).</span><span class="n">capture</span><span class="p">();</span>
+        <span class="k">return</span> <span class="p">{</span><span class="n">left</span><span class="p">,</span> <span class="n">right</span><span class="p">,</span> <span class="n">leftFace</span><span class="p">(</span><span class="n">left</span><span class="p">,</span> <span class="n">right</span><span class="p">)};</span>
+    <span class="p">}</span>
+    <span class="kt">bool</span> <span class="nf">current</span><span class="p">(</span><span class="k">const</span> <span class="n">World</span><span class="o">&amp;</span> <span class="n">w</span><span class="p">)</span> <span class="k">const</span> <span class="p">{</span>
+        <span class="k">auto</span> <span class="n">left</span> <span class="o">=</span> <span class="n">w</span><span class="p">.</span><span class="n">find</span><span class="p">(</span><span class="n">P</span><span class="p">.</span><span class="n">key</span><span class="p">),</span> <span class="n">right</span> <span class="o">=</span> <span class="n">w</span><span class="p">.</span><span class="n">find</span><span class="p">(</span><span class="n">Q</span><span class="p">.</span><span class="n">key</span><span class="p">);</span>
+        <span class="k">return</span> <span class="n">left</span> <span class="o">!=</span> <span class="n">w</span><span class="p">.</span><span class="n">end</span><span class="p">()</span> <span class="o">&amp;&amp;</span> <span class="n">right</span> <span class="o">!=</span> <span class="n">w</span><span class="p">.</span><span class="n">end</span><span class="p">()</span> <span class="o">&amp;&amp;</span>
+               <span class="n">a</span> <span class="o">==</span> <span class="n">left</span><span class="o">-&gt;</span><span class="n">second</span><span class="p">.</span><span class="n">capture</span><span class="p">()</span> <span class="o">&amp;&amp;</span> <span class="n">b</span> <span class="o">==</span> <span class="n">right</span><span class="o">-&gt;</span><span class="n">second</span><span class="p">.</span><span class="n">capture</span><span class="p">();</span>
+    <span class="p">}</span>
+<span class="p">};</span>
+</code></pre></div></div>
+
+<p><code class="language-plaintext highlighter-rouge">build</code> 在这里同步计算一位可见性。移到后台时，在主线程先取两份引用，工作线程只调用 <code class="language-plaintext highlighter-rouge">leftFace</code>，安装前回主线程核对 <code class="language-plaintext highlighter-rouge">current</code> 和世界代次。生产环境还要跟踪光值和材质等实际读入的版本。只校验 B 会让旧任务把刚补出的面再次擦掉。</p>
+
+<p>可以让 B 延迟安装，开窗后保持相机不动。B 安装时，激活的渲染器会将整列有效段标脏并更新可见集合。若第一份快照已读到空气而窗沿仍缺失，顺着编译结束、上传出队、索引范围和最终绘制检查。若编译时暂把未知邻居当作空气，邻区到达后还要使读取过缺席状态的旧网格失效。</p>
+
+<h3 id="42-遮光变化与邻居行为">4.2 遮光变化与邻居行为</h3>
+
+<p>开窗改变了 P 的遮光属性。若它恰好是段内最后一格实心方块，还要更新空段信息。区块调度与卸载之后，光照系统尝试处理传播队列，多线程模式派发后台任务，单线程模式就地处理。一次传播可能继续越过最初的两个段。要判断屋内变亮得晚，按顺序检查墙后格子的光值、网格或体纹理读到的光、材质最终采样值。</p>
+
+<p>换成围栏再试一次。周围的围栏是否重新连接取决于邻居行为通知。普通挖掘使用更新、移除、添加标志，批量填充默认还带邻居通知。窗沿缺面优先查快照，围栏不转向优先查通知，二者都正常却亮度不对再查<a href="/2026/12/17/block-lighting-with-short-cones/">方块世界的光照传播和取样</a>。</p>
+
+<h3 id="43-选取形状与碰撞体安装">4.3 选取形状与碰撞体安装</h3>
+
+<p>对准洞口发一条方块选取射线，再用物理场景查询同一条线。第一条沿格子遍历，读取当前方块的选取形状。第二条检查物理场景已安装的碰撞体。两者在同一帧给出不同结果，完全可能是旧碰撞仍在服役。即使两条线都穿过去，角色的体积仍可能过不去。</p>
+
+<p>物理系统先比较形状、整格标志和摩擦对应的材质标识。只换颜色可以不重建。形状变化后，对仍受关注的段冻结输入。开窗启动版本 41 的构建，补墙时升到 42。实验用布尔量 <code class="language-plaintext highlighter-rouge">solid</code> 记录 P 是否被碰撞体覆盖，单独保留已经安装的版本。</p>
+
+<div class="language-cpp highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="k">struct</span> <span class="nc">Stamp</span> <span class="p">{</span> <span class="n">Tick</span> <span class="n">world</span><span class="p">,</span> <span class="n">request</span><span class="p">,</span> <span class="n">revision</span><span class="p">;</span> <span class="p">};</span>
+<span class="k">struct</span> <span class="nc">Slot</span> <span class="p">{</span>
+    <span class="kt">bool</span> <span class="n">wanted</span><span class="p">;</span>
+    <span class="n">Stamp</span> <span class="n">current</span><span class="p">;</span>
+    <span class="n">Tick</span> <span class="n">installed</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+    <span class="kt">bool</span> <span class="n">solid</span> <span class="o">=</span> <span class="nb">true</span><span class="p">,</span> <span class="n">retry</span> <span class="o">=</span> <span class="nb">false</span><span class="p">;</span>
+
+    <span class="kt">bool</span> <span class="n">accepts</span><span class="p">(</span><span class="n">Stamp</span> <span class="n">job</span><span class="p">)</span> <span class="k">const</span> <span class="p">{</span>
+        <span class="k">return</span> <span class="n">wanted</span> <span class="o">&amp;&amp;</span> <span class="n">job</span><span class="p">.</span><span class="n">world</span> <span class="o">==</span> <span class="n">current</span><span class="p">.</span><span class="n">world</span> <span class="o">&amp;&amp;</span>
+               <span class="n">job</span><span class="p">.</span><span class="n">request</span> <span class="o">==</span> <span class="n">current</span><span class="p">.</span><span class="n">request</span> <span class="o">&amp;&amp;</span>
+               <span class="n">job</span><span class="p">.</span><span class="n">revision</span> <span class="o">==</span> <span class="n">current</span><span class="p">.</span><span class="n">revision</span><span class="p">;</span>
+    <span class="p">}</span>
+    <span class="kt">bool</span> <span class="nf">deliver</span><span class="p">(</span><span class="n">Stamp</span> <span class="n">job</span><span class="p">,</span> <span class="n">std</span><span class="o">::</span><span class="n">optional</span><span class="o">&lt;</span><span class="kt">bool</span><span class="o">&gt;</span> <span class="n">coversP</span><span class="p">)</span> <span class="p">{</span>
+        <span class="k">if</span> <span class="p">(</span><span class="o">!</span><span class="n">accepts</span><span class="p">(</span><span class="n">job</span><span class="p">))</span> <span class="k">return</span> <span class="nb">false</span><span class="p">;</span>
+        <span class="k">if</span> <span class="p">(</span><span class="o">!</span><span class="n">coversP</span><span class="p">.</span><span class="n">has_value</span><span class="p">())</span> <span class="p">{</span> <span class="n">retry</span> <span class="o">=</span> <span class="nb">true</span><span class="p">;</span> <span class="k">return</span> <span class="nb">false</span><span class="p">;</span> <span class="p">}</span>
+        <span class="n">solid</span> <span class="o">=</span> <span class="o">*</span><span class="n">coversP</span><span class="p">;</span>
+        <span class="n">installed</span> <span class="o">=</span> <span class="n">job</span><span class="p">.</span><span class="n">revision</span><span class="p">;</span>
+        <span class="n">retry</span> <span class="o">=</span> <span class="nb">false</span><span class="p">;</span>
+        <span class="k">return</span> <span class="nb">true</span><span class="p">;</span>
+    <span class="p">}</span>
+<span class="p">};</span>
+</code></pre></div></div>
+
+<p>先按段坐标找记录，处理每个返回项时归还在途名额。成功结果还要通过需求、世界代次、请求代次、内容版本和源数据可读性检查。卸载时取消需求、拆除已安装形状，重建同坐标记录时更换请求代次。</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>交付现场</th>
+      <th>处理</th>
+      <th>如何观察</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>41 成功，当前是 42</td>
+      <td>丢弃旧形状，确保最新工作已安排</td>
+      <td>补墙后的物理查询仍命中石头</td>
+    </tr>
+    <tr>
+      <td>构建失败</td>
+      <td>有需求且可读时重试，缺少旧碰撞体时可先放临时地面</td>
+      <td>对照重试次数与临时地面寿命</td>
+    </tr>
+    <tr>
+      <td>当前版本成功且形状列表为空</td>
+      <td>清掉旧碰撞体和临时地面，登记已就绪的空段</td>
+      <td>拆空整段后没有隐形墙</td>
+    </tr>
+  </tbody>
+</table>
+
+<p><code class="language-plaintext highlighter-rouge">deliver(job, false)</code> 代表成功且 P 处无实体，<code class="language-plaintext highlighter-rouge">deliver(job, std::nullopt)</code> 代表失败。只挖 P 后，A 还有 255 格石头。验证整段清理时必须继续拆掉这 255 格。</p>
+
+<h2 id="5-远端副本的版本恢复">5. 远端副本的版本恢复</h2>
+
+<h3 id="51-操作回执与区块增量">5.1 操作回执与区块增量</h3>
+
+<p>墙对面的玩家没有发出任何请求，也应该看到窗。假设两人都装好了 A 的版本 100。开始挖掘的回执发给挖墙者，完成挖掘的回执也只发给他。A 的变化则发给两名观察者。</p>
+
+<figure style="max-width:620px;margin:1.5em auto">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 552 450" width="100%" role="img" aria-label="挖墙者向权威世界请求开始和完成挖掘，分别收到回执。服务端另向两名玩家发送区块 A 的变化。观察者若发现版本缺口，会请求完整同步。">
+  <rect width="552" height="450" rx="12" fill="#f5f7fa" />
+  <g font-family="sans-serif" text-anchor="middle" font-size="19" fill="#22374b">
+    <path d="M64 52V436" stroke="#849bb1" stroke-width="2" stroke-dasharray="6 5" />
+    <rect x="9" y="12" width="110" height="40" rx="7" fill="#375974" />
+    <text x="64" y="39" fill="#fff" font-weight="bold">挖墙者</text>
+    <path d="M276 52V436" stroke="#849bb1" stroke-width="2" stroke-dasharray="6 5" />
+    <rect x="221" y="12" width="110" height="40" rx="7" fill="#075f58" />
+    <text x="276" y="39" fill="#fff" font-weight="bold">权威世界</text>
+    <path d="M488 52V436" stroke="#849bb1" stroke-width="2" stroke-dasharray="6 5" />
+    <rect x="433" y="12" width="110" height="40" rx="7" fill="#375974" />
+    <text x="488" y="39" fill="#fff" font-weight="bold">观察者</text>
+    <text x="170" y="88">序号 1，开始挖 P</text>
+    <path d="M64 99H268" stroke="#075f58" stroke-width="2.5" fill="none" />
+    <path d="M276 99l-12 -6v12z" fill="#075f58" />
+    <text x="170" y="142">接受，登记进度</text>
+    <path d="M276 153H72" stroke="#375974" stroke-width="2.5" fill="none" />
+    <path d="M64 153l12 -6v12z" fill="#375974" />
+    <text x="170" y="196">序号 3，完成挖掘</text>
+    <path d="M64 207H268" stroke="#075f58" stroke-width="2.5" fill="none" />
+    <path d="M276 207l-12 -6v12z" fill="#075f58" />
+    <text x="170" y="250">接受，已写入 P</text>
+    <path d="M276 261H72" stroke="#375974" stroke-width="2.5" fill="none" />
+    <path d="M64 261l12 -6v12z" fill="#375974" />
+    <text x="382" y="304">A 的增量 100 → 101</text>
+    <path d="M276 315H480" stroke="#075f58" stroke-width="2.5" fill="none" />
+    <path d="M488 315l-12 -6v12z" fill="#075f58" />
+    <text x="170" y="358">A 的增量 100 → 101</text>
+    <path d="M276 369H72" stroke="#375974" stroke-width="2.5" fill="none" />
+    <path d="M64 369l12 -6v12z" fill="#375974" />
+    <text x="382" y="412">发现缺口时请求快照</text>
+    <path d="M488 423H284" stroke="#375974" stroke-width="2.5" fill="none" />
+    <path d="M276 423l12 -6v12z" fill="#375974" />
+  </g>
+</svg>
+</figure>
+
+<p>图中只画出成功的请求，最后一行是假设观察者漏收版本后的恢复路径。回执和世界数据各自排队。进度条可以随回执结束，画面还得等本地副本更新。排查时用玩家和操作序号关联回执，用世界、同步上下文、区块和版本关联增量。</p>
+
+<h3 id="52-变化合并与消息格式">5.2 变化合并与消息格式</h3>
+
+<p>服务端在逻辑步末和世界更新后都有机会收集变化。两个收集点之间开窗又补墙，同一位置只占一个名额，打包时才读它的最终值。客户端因此可能从头到尾都看到墙。若两次动作都要播放音效，需要单独传递事件。</p>
+
+<div class="language-cpp highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="k">using</span> <span class="n">ChunkKey</span> <span class="o">=</span> <span class="n">std</span><span class="o">::</span><span class="n">pair</span><span class="o">&lt;</span><span class="kt">int</span><span class="p">,</span> <span class="kt">int</span><span class="o">&gt;</span><span class="p">;</span>  <span class="c1">// 区块 X、Z</span>
+<span class="k">struct</span> <span class="nc">Batch</span> <span class="p">{</span>
+    <span class="kt">bool</span> <span class="n">full</span> <span class="o">=</span> <span class="nb">false</span><span class="p">;</span>
+    <span class="n">std</span><span class="o">::</span><span class="n">set</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">pair</span><span class="o">&lt;</span><span class="kt">int</span><span class="p">,</span> <span class="kt">int</span><span class="o">&gt;&gt;</span> <span class="n">positions</span><span class="p">;</span>  <span class="c1">// 段 Y、段内索引</span>
+
+    <span class="kt">void</span> <span class="n">add</span><span class="p">(</span><span class="kt">int</span> <span class="n">sy</span><span class="p">,</span> <span class="kt">int</span> <span class="n">index</span><span class="p">)</span> <span class="p">{</span>
+        <span class="k">if</span> <span class="p">(</span><span class="n">full</span><span class="p">)</span> <span class="k">return</span><span class="p">;</span>
+        <span class="n">positions</span><span class="p">.</span><span class="n">emplace</span><span class="p">(</span><span class="n">sy</span><span class="p">,</span> <span class="n">index</span><span class="p">);</span>
+        <span class="k">if</span> <span class="p">(</span><span class="n">positions</span><span class="p">.</span><span class="n">size</span><span class="p">()</span> <span class="o">&gt;</span> <span class="mi">128</span><span class="p">)</span> <span class="p">{</span>
+            <span class="n">full</span> <span class="o">=</span> <span class="nb">true</span><span class="p">;</span>
+            <span class="n">positions</span><span class="p">.</span><span class="n">clear</span><span class="p">();</span>
+        <span class="p">}</span>
+    <span class="p">}</span>
+<span class="p">};</span>
+
+<span class="k">struct</span> <span class="nc">Edit</span> <span class="p">{</span> <span class="kt">int</span> <span class="n">sy</span><span class="p">,</span> <span class="n">index</span><span class="p">;</span> <span class="n">Id</span> <span class="n">value</span><span class="p">;</span> <span class="p">};</span>
+<span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">Edit</span><span class="o">&gt;</span> <span class="n">collect</span><span class="p">(</span><span class="k">const</span> <span class="n">World</span><span class="o">&amp;</span> <span class="n">w</span><span class="p">,</span> <span class="n">ChunkKey</span> <span class="n">k</span><span class="p">,</span> <span class="k">const</span> <span class="n">Batch</span><span class="o">&amp;</span> <span class="n">batch</span><span class="p">)</span> <span class="p">{</span>
+    <span class="k">if</span> <span class="p">(</span><span class="n">batch</span><span class="p">.</span><span class="n">full</span><span class="p">)</span> <span class="k">throw</span> <span class="n">std</span><span class="o">::</span><span class="n">logic_error</span><span class="p">(</span><span class="s">"snapshot required"</span><span class="p">);</span>
+    <span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">Edit</span><span class="o">&gt;</span> <span class="n">edits</span><span class="p">;</span>
+    <span class="k">for</span> <span class="p">(</span><span class="k">auto</span> <span class="p">[</span><span class="n">sy</span><span class="p">,</span> <span class="n">i</span><span class="p">]</span> <span class="o">:</span> <span class="n">batch</span><span class="p">.</span><span class="n">positions</span><span class="p">)</span> <span class="p">{</span>
+        <span class="k">const</span> <span class="n">Key</span> <span class="n">key</span><span class="p">{</span><span class="n">k</span><span class="p">.</span><span class="n">first</span><span class="p">,</span> <span class="n">sy</span><span class="p">,</span> <span class="n">k</span><span class="p">.</span><span class="n">second</span><span class="p">};</span>
+        <span class="n">edits</span><span class="p">.</span><span class="n">push_back</span><span class="p">({</span><span class="n">sy</span><span class="p">,</span> <span class="n">i</span><span class="p">,</span> <span class="n">w</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">key</span><span class="p">).</span><span class="n">get</span><span class="p">(</span><span class="n">i</span><span class="p">)});</span>
+    <span class="p">}</span>
+    <span class="k">return</span> <span class="n">edits</span><span class="p">;</span>
+<span class="p">}</span>
+</code></pre></div></div>
+
+<p><code class="language-plaintext highlighter-rouge">Batch</code> 由同一个水平区块的所有高度段共享，内部只接收合法的段号和索引。连续登记 P 一百二十九次仍是一项。第 129 个<strong>不同位置</strong>才会清空位置表并要求重新获取区块。状态之外的内容无法用方块列表表达时也可以直接要求快照。若增量排队失败，按该玩家是否已有基线、是否正在接收重新安排获取。</p>
+
+<p>单格可以单独编码，多格按 <code class="language-plaintext highlighter-rouge">(段号, 段内索引)</code> 严格升序。每项依次存有符号 16 位段号、无符号 16 位索引、32 位完整状态，共 8 字节。跨两个段也不能分摊到两个 128 配额。段号超出可表示范围时回退整块。网络解码先查条数、字节长度和载荷校验，再查索引与顺序。<strong>收集阶段允许同一位置反复变化，线上批包不允许同一位置重复出现。</strong> 下层写入接口即使能让后值覆盖前值，也不能据此放宽协议检查。</p>
+
+<h3 id="53-原子应用与缺口恢复">5.3 原子应用与缺口恢复</h3>
+
+<p>把接收端已经装好的版本称为基线。远端刚离开 A 又折返时，即使版本号碰巧相同，也要用新的同步上下文把上一次访问的消息隔开。以下代码只处理 A 的第 0 段，输入是已经过长度和校验检查的条目。实验在版本即将回绕时要求换上下文取新快照。</p>
+
+<div class="language-cpp highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="k">enum</span> <span class="k">class</span> <span class="nc">Result</span> <span class="p">{</span> <span class="n">Applied</span><span class="p">,</span> <span class="n">Stale</span><span class="p">,</span> <span class="n">NeedSnapshot</span> <span class="p">};</span>
+
+<span class="k">struct</span> <span class="nc">Replica</span> <span class="p">{</span>
+    <span class="n">Id</span> <span class="n">context</span><span class="p">,</span> <span class="n">version</span><span class="p">;</span>
+    <span class="n">Section</span> <span class="n">section</span><span class="p">;</span>
+    <span class="kt">bool</span> <span class="n">waiting</span> <span class="o">=</span> <span class="nb">false</span><span class="p">;</span>
+
+    <span class="n">Result</span> <span class="n">resync</span><span class="p">()</span> <span class="p">{</span>
+        <span class="n">waiting</span> <span class="o">=</span> <span class="nb">true</span><span class="p">;</span>
+        <span class="k">return</span> <span class="n">Result</span><span class="o">::</span><span class="n">NeedSnapshot</span><span class="p">;</span>
+    <span class="p">}</span>
+
+    <span class="n">Result</span> <span class="nf">apply</span><span class="p">(</span><span class="n">Id</span> <span class="n">ctx</span><span class="p">,</span> <span class="n">Id</span> <span class="n">base</span><span class="p">,</span> <span class="n">Id</span> <span class="n">next</span><span class="p">,</span> <span class="k">const</span> <span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">Edit</span><span class="o">&gt;&amp;</span> <span class="n">edits</span><span class="p">)</span> <span class="p">{</span>
+        <span class="k">if</span> <span class="p">(</span><span class="n">ctx</span> <span class="o">!=</span> <span class="n">context</span><span class="p">)</span> <span class="k">return</span> <span class="n">Result</span><span class="o">::</span><span class="n">Stale</span><span class="p">;</span>
+        <span class="k">if</span> <span class="p">(</span><span class="n">waiting</span> <span class="o">||</span> <span class="n">version</span> <span class="o">==</span> <span class="n">std</span><span class="o">::</span><span class="n">numeric_limits</span><span class="o">&lt;</span><span class="n">Id</span><span class="o">&gt;::</span><span class="n">max</span><span class="p">()</span> <span class="o">||</span>
+            <span class="n">base</span> <span class="o">!=</span> <span class="n">version</span> <span class="o">||</span> <span class="n">next</span> <span class="o">!=</span> <span class="n">version</span> <span class="o">+</span> <span class="mi">1U</span> <span class="o">||</span>
+            <span class="n">edits</span><span class="p">.</span><span class="n">empty</span><span class="p">()</span> <span class="o">||</span> <span class="n">edits</span><span class="p">.</span><span class="n">size</span><span class="p">()</span> <span class="o">&gt;</span> <span class="mi">128</span><span class="p">)</span> <span class="k">return</span> <span class="n">resync</span><span class="p">();</span>
+        <span class="n">Section</span> <span class="n">staged</span> <span class="o">=</span> <span class="n">section</span><span class="p">;</span>
+        <span class="kt">int</span> <span class="n">previous</span> <span class="o">=</span> <span class="o">-</span><span class="mi">1</span><span class="p">;</span>
+        <span class="k">for</span> <span class="p">(</span><span class="k">auto</span> <span class="p">[</span><span class="n">sy</span><span class="p">,</span> <span class="n">i</span><span class="p">,</span> <span class="n">id</span><span class="p">]</span> <span class="o">:</span> <span class="n">edits</span><span class="p">)</span> <span class="p">{</span>
+            <span class="k">if</span> <span class="p">(</span><span class="n">sy</span> <span class="o">!=</span> <span class="mi">0</span> <span class="o">||</span> <span class="n">i</span> <span class="o">&lt;=</span> <span class="n">previous</span> <span class="o">||</span> <span class="n">i</span> <span class="o">&gt;=</span> <span class="n">Count</span> <span class="o">||</span> <span class="p">(</span><span class="n">id</span> <span class="o">!=</span> <span class="n">Air</span> <span class="o">&amp;&amp;</span> <span class="n">id</span> <span class="o">!=</span> <span class="n">Stone</span><span class="p">))</span>
+                <span class="k">return</span> <span class="n">resync</span><span class="p">();</span>
+            <span class="n">previous</span> <span class="o">=</span> <span class="n">i</span><span class="p">;</span>
+            <span class="n">staged</span><span class="p">.</span><span class="n">set</span><span class="p">(</span><span class="n">i</span><span class="p">,</span> <span class="n">id</span><span class="p">);</span>
+        <span class="p">}</span>
+        <span class="n">section</span> <span class="o">=</span> <span class="n">std</span><span class="o">::</span><span class="n">move</span><span class="p">(</span><span class="n">staged</span><span class="p">);</span>
+        <span class="n">version</span> <span class="o">=</span> <span class="n">next</span><span class="p">;</span>
+        <span class="k">return</span> <span class="n">Result</span><span class="o">::</span><span class="n">Applied</span><span class="p">;</span>
+    <span class="p">}</span>
+<span class="p">};</span>
+</code></pre></div></div>
+
+<p><code class="language-plaintext highlighter-rouge">staged</code> 初始与当前段共用数组，第一次真实改动才复制。若第二项索引为 4096，第一项修改只留在临时副本中，返回时自动释放。只有整批通过才替换活动段并推进版本。</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>当前处境</th>
+      <th>收到的内容</th>
+      <th>接收动作</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>已装 100</td>
+      <td>旧上下文的 100 → 101</td>
+      <td>丢弃，保留当前会话</td>
+    </tr>
+    <tr>
+      <td>已装 100</td>
+      <td>同上下文的 100 → 101</td>
+      <td>校验后应用，通知本地渲染和物理</td>
+    </tr>
+    <tr>
+      <td>已装 100</td>
+      <td>103 → 104 或 100 → 102</td>
+      <td>分别为基线缺失和目标跳号，保留旧画面，申请完整快照</td>
+    </tr>
+    <tr>
+      <td>已装 100</td>
+      <td>同上下文中重复发送已应用的 99 → 100</td>
+      <td>直接应用路径检查基线失败，触发重同步</td>
+    </tr>
+    <tr>
+      <td>正在追赶快照</td>
+      <td>暂存增量的目标已被快照覆盖</td>
+      <td>跳过这一条，继续检查余下版本能否相接</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>完整传输期间还会收到新修改。参考接收端在组包、读缓存、等待解码、解码、安装和追赶等阶段暂存增量，每区块上限 64 条且不超过 256 KiB，记账包含消息对象和载荷。任一条件超限就清空积压，退回完整同步。主线程取出解码结果时再次核对上下文。实验用 <code class="language-plaintext highlighter-rouge">waiting</code> 挡住后续增量，直接安装一份已包含最新变化的快照。</p>
+
+<h2 id="6-从待写快照到存档">6. 从待写快照到存档</h2>
+
+<h3 id="61-同坐标的三份数据">6.1 同坐标的三份数据</h3>
+
+<p>开窗后走远再回来，看到窗只能证明这次取回的内容里有空气。把“从哪里取回 A”也打进日志，才能解释为什么重启后会看到旧墙。</p>
+
+<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>请求 A ──→ 仍在待卸载集合？ ──有──→ 复用原区块
+                   │无
+                   ↓
+          有该坐标的待写快照？ ──有──→ 已编码就复用字节
+                   │无                  未编码则出锁后现场编码
+                   ↓                              │失败
+          读取区域文件 ←──────────────────────────┘
+                   │
+          恢复 / 首次生成 / 读取错误 / 校验损坏
+</code></pre></div></div>
+
+<p>现场编码失败后，区域文件可能只含上一版。更隐蔽的情况是最新快照已经受理，后台还没生成字节。此时只查 I/O 的排队字节，也可能读到旧墙。需要区分主线程已受理的快照、编码后待写的字节和文件中的记录。</p>
+
+<h3 id="62-编码乱序与写入重试">6.2 编码乱序与写入重试</h3>
+
+<p>先开窗保存为 7，再补墙保存为 8。编号由提交者按坐标分配，不能等编码完成才分配。第 8 版可能先写入文件，等 7 回来时待写表已空。只在待写表中比较版本，就会让 7 把文件改回去。</p>
+
+<p>下面把一个段当作一个独立存档键。<code class="language-plaintext highlighter-rouge">live</code> 跟踪最新已受理快照，<code class="language-plaintext highlighter-rouge">pending</code> 跟踪已编码字节，<code class="language-plaintext highlighter-rouge">disk</code> 模拟区域文件。把编码回调和 I/O 返回安排在同一线程上手动交错，能精确复现两种时序。</p>
+
+<div class="language-cpp highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="n">std</span><span class="o">::</span><span class="n">string</span> <span class="nf">encode</span><span class="p">(</span><span class="k">const</span> <span class="n">Snapshot</span><span class="o">&amp;</span> <span class="n">cells</span><span class="p">)</span> <span class="p">{</span>
+    <span class="n">std</span><span class="o">::</span><span class="n">string</span> <span class="n">out</span><span class="p">(</span><span class="n">Count</span><span class="p">,</span> <span class="sc">'0'</span><span class="p">);</span>
+    <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">i</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">i</span> <span class="o">&lt;</span> <span class="n">Count</span><span class="p">;</span> <span class="o">++</span><span class="n">i</span><span class="p">)</span> <span class="p">{</span>
+        <span class="k">if</span> <span class="p">(</span><span class="n">cells</span><span class="o">-&gt;</span><span class="n">at</span><span class="p">(</span><span class="n">i</span><span class="p">)</span> <span class="o">==</span> <span class="n">Stone</span><span class="p">)</span> <span class="n">out</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">=</span> <span class="sc">'1'</span><span class="p">;</span>
+        <span class="k">else</span> <span class="k">if</span> <span class="p">(</span><span class="n">cells</span><span class="o">-&gt;</span><span class="n">at</span><span class="p">(</span><span class="n">i</span><span class="p">)</span> <span class="o">!=</span> <span class="n">Air</span><span class="p">)</span> <span class="k">throw</span> <span class="n">std</span><span class="o">::</span><span class="n">runtime_error</span><span class="p">(</span><span class="s">"unknown id"</span><span class="p">);</span>
+    <span class="p">}</span>
+    <span class="k">return</span> <span class="n">out</span><span class="p">;</span>
+<span class="p">}</span>
+<span class="k">struct</span> <span class="nc">Ticket</span> <span class="p">{</span> <span class="n">Key</span> <span class="n">key</span><span class="p">;</span> <span class="n">Tick</span> <span class="n">version</span><span class="p">;</span> <span class="n">Snapshot</span> <span class="n">data</span><span class="p">;</span> <span class="p">};</span>
+<span class="k">struct</span> <span class="nc">Write</span> <span class="p">{</span> <span class="n">Tick</span> <span class="n">version</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">std</span><span class="o">::</span><span class="n">string</span> <span class="n">bytes</span><span class="p">;</span> <span class="kt">int</span> <span class="n">waiters</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="p">};</span>
+
+<span class="k">struct</span> <span class="nc">Saves</span> <span class="p">{</span>
+    <span class="n">std</span><span class="o">::</span><span class="n">map</span><span class="o">&lt;</span><span class="n">Key</span><span class="p">,</span> <span class="n">Tick</span><span class="o">&gt;</span> <span class="n">serial</span><span class="p">;</span>
+    <span class="n">std</span><span class="o">::</span><span class="n">map</span><span class="o">&lt;</span><span class="n">Key</span><span class="p">,</span> <span class="n">Ticket</span><span class="o">&gt;</span> <span class="n">live</span><span class="p">;</span>
+    <span class="n">std</span><span class="o">::</span><span class="n">map</span><span class="o">&lt;</span><span class="n">Key</span><span class="p">,</span> <span class="n">Write</span><span class="o">&gt;</span> <span class="n">pending</span><span class="p">,</span> <span class="n">disk</span><span class="p">;</span>
+    <span class="kt">int</span> <span class="n">failures</span> <span class="o">=</span> <span class="mi">0</span><span class="p">,</span> <span class="n">retired</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+
+    <span class="n">Ticket</span> <span class="n">submit</span><span class="p">(</span><span class="n">Key</span> <span class="n">key</span><span class="p">,</span> <span class="k">const</span> <span class="n">Section</span><span class="o">&amp;</span> <span class="n">s</span><span class="p">)</span> <span class="p">{</span>
+        <span class="n">Ticket</span> <span class="n">job</span><span class="p">{</span><span class="n">key</span><span class="p">,</span> <span class="o">++</span><span class="n">serial</span><span class="p">[</span><span class="n">key</span><span class="p">],</span> <span class="n">s</span><span class="p">.</span><span class="n">capture</span><span class="p">()};</span>
+        <span class="n">live</span><span class="p">.</span><span class="n">insert_or_assign</span><span class="p">(</span><span class="n">key</span><span class="p">,</span> <span class="n">job</span><span class="p">);</span>
+        <span class="k">return</span> <span class="n">job</span><span class="p">;</span>
+    <span class="p">}</span>
+    <span class="kt">void</span> <span class="nf">forget</span><span class="p">(</span><span class="n">Key</span> <span class="n">key</span><span class="p">,</span> <span class="n">Tick</span> <span class="n">v</span><span class="p">)</span> <span class="p">{</span>
+        <span class="k">auto</span> <span class="n">it</span> <span class="o">=</span> <span class="n">live</span><span class="p">.</span><span class="n">find</span><span class="p">(</span><span class="n">key</span><span class="p">);</span>
+        <span class="k">if</span> <span class="p">(</span><span class="n">it</span> <span class="o">!=</span> <span class="n">live</span><span class="p">.</span><span class="n">end</span><span class="p">()</span> <span class="o">&amp;&amp;</span> <span class="n">it</span><span class="o">-&gt;</span><span class="n">second</span><span class="p">.</span><span class="n">version</span> <span class="o">==</span> <span class="n">v</span><span class="p">)</span> <span class="n">live</span><span class="p">.</span><span class="n">erase</span><span class="p">(</span><span class="n">it</span><span class="p">);</span>
+    <span class="p">}</span>
+    <span class="kt">void</span> <span class="nf">finish</span><span class="p">(</span><span class="k">const</span> <span class="n">Ticket</span><span class="o">&amp;</span> <span class="n">job</span><span class="p">,</span> <span class="kt">bool</span> <span class="n">ok</span> <span class="o">=</span> <span class="nb">true</span><span class="p">)</span> <span class="p">{</span>
+        <span class="k">if</span> <span class="p">(</span><span class="o">!</span><span class="n">ok</span><span class="p">)</span> <span class="p">{</span>
+            <span class="o">++</span><span class="n">failures</span><span class="p">;</span>
+            <span class="o">++</span><span class="n">retired</span><span class="p">;</span>
+            <span class="n">forget</span><span class="p">(</span><span class="n">job</span><span class="p">.</span><span class="n">key</span><span class="p">,</span> <span class="n">job</span><span class="p">.</span><span class="n">version</span><span class="p">);</span>
+            <span class="k">return</span><span class="p">;</span>
+        <span class="p">}</span>
+        <span class="n">std</span><span class="o">::</span><span class="n">string</span> <span class="n">bytes</span> <span class="o">=</span> <span class="n">encode</span><span class="p">(</span><span class="n">job</span><span class="p">.</span><span class="n">data</span><span class="p">);</span>
+        <span class="k">auto</span><span class="o">&amp;</span> <span class="n">item</span> <span class="o">=</span> <span class="n">pending</span><span class="p">[</span><span class="n">job</span><span class="p">.</span><span class="n">key</span><span class="p">];</span>
+        <span class="o">++</span><span class="n">item</span><span class="p">.</span><span class="n">waiters</span><span class="p">;</span>
+        <span class="k">if</span> <span class="p">(</span><span class="n">job</span><span class="p">.</span><span class="n">version</span> <span class="o">&gt;=</span> <span class="n">item</span><span class="p">.</span><span class="n">version</span><span class="p">)</span> <span class="p">{</span>
+            <span class="n">item</span><span class="p">.</span><span class="n">bytes</span> <span class="o">=</span> <span class="n">std</span><span class="o">::</span><span class="n">move</span><span class="p">(</span><span class="n">bytes</span><span class="p">);</span>
+            <span class="n">item</span><span class="p">.</span><span class="n">version</span> <span class="o">=</span> <span class="n">job</span><span class="p">.</span><span class="n">version</span><span class="p">;</span>
+        <span class="p">}</span>
+    <span class="p">}</span>
+    <span class="kt">bool</span> <span class="nf">drain</span><span class="p">(</span><span class="n">Key</span> <span class="n">key</span><span class="p">,</span> <span class="kt">bool</span> <span class="n">writable</span> <span class="o">=</span> <span class="nb">true</span><span class="p">)</span> <span class="p">{</span>
+        <span class="k">auto</span> <span class="n">it</span> <span class="o">=</span> <span class="n">pending</span><span class="p">.</span><span class="n">find</span><span class="p">(</span><span class="n">key</span><span class="p">);</span>
+        <span class="k">if</span> <span class="p">(</span><span class="n">it</span> <span class="o">==</span> <span class="n">pending</span><span class="p">.</span><span class="n">end</span><span class="p">())</span> <span class="k">return</span> <span class="nb">true</span><span class="p">;</span>
+        <span class="k">const</span> <span class="n">Write</span><span class="o">&amp;</span> <span class="n">item</span> <span class="o">=</span> <span class="n">it</span><span class="o">-&gt;</span><span class="n">second</span><span class="p">;</span>
+        <span class="k">auto</span> <span class="n">old</span> <span class="o">=</span> <span class="n">disk</span><span class="p">.</span><span class="n">find</span><span class="p">(</span><span class="n">key</span><span class="p">);</span>
+        <span class="k">if</span> <span class="p">(</span><span class="n">old</span> <span class="o">==</span> <span class="n">disk</span><span class="p">.</span><span class="n">end</span><span class="p">()</span> <span class="o">||</span> <span class="n">item</span><span class="p">.</span><span class="n">version</span> <span class="o">&gt;</span> <span class="n">old</span><span class="o">-&gt;</span><span class="n">second</span><span class="p">.</span><span class="n">version</span><span class="p">)</span> <span class="p">{</span>
+            <span class="k">if</span> <span class="p">(</span><span class="o">!</span><span class="n">writable</span><span class="p">)</span> <span class="k">return</span> <span class="nb">false</span><span class="p">;</span>
+            <span class="n">disk</span><span class="p">[</span><span class="n">key</span><span class="p">]</span> <span class="o">=</span> <span class="n">Write</span><span class="p">{</span><span class="n">item</span><span class="p">.</span><span class="n">version</span><span class="p">,</span> <span class="n">item</span><span class="p">.</span><span class="n">bytes</span><span class="p">,</span> <span class="mi">0</span><span class="p">};</span>
+        <span class="p">}</span>
+        <span class="n">retired</span> <span class="o">+=</span> <span class="n">item</span><span class="p">.</span><span class="n">waiters</span><span class="p">;</span>
+        <span class="n">forget</span><span class="p">(</span><span class="n">key</span><span class="p">,</span> <span class="n">item</span><span class="p">.</span><span class="n">version</span><span class="p">);</span>
+        <span class="n">pending</span><span class="p">.</span><span class="n">erase</span><span class="p">(</span><span class="n">it</span><span class="p">);</span>
+        <span class="k">return</span> <span class="nb">true</span><span class="p">;</span>
+    <span class="p">}</span>
+    <span class="n">std</span><span class="o">::</span><span class="n">string</span> <span class="nf">read</span><span class="p">(</span><span class="n">Key</span> <span class="n">key</span><span class="p">)</span> <span class="k">const</span> <span class="p">{</span>
+        <span class="k">auto</span> <span class="n">it</span> <span class="o">=</span> <span class="n">live</span><span class="p">.</span><span class="n">find</span><span class="p">(</span><span class="n">key</span><span class="p">);</span>
+        <span class="k">if</span> <span class="p">(</span><span class="n">it</span> <span class="o">!=</span> <span class="n">live</span><span class="p">.</span><span class="n">end</span><span class="p">())</span> <span class="k">return</span> <span class="nf">encode</span><span class="p">(</span><span class="n">it</span><span class="o">-&gt;</span><span class="n">second</span><span class="p">.</span><span class="n">data</span><span class="p">);</span>
+        <span class="k">return</span> <span class="n">disk</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">key</span><span class="p">).</span><span class="n">bytes</span><span class="p">;</span>
+    <span class="p">}</span>
+<span class="p">};</span>
+</code></pre></div></div>
+
+<p>实验中每张票据只交付一次，状态限定为空气与石头。用 <code class="language-plaintext highlighter-rouge">finish(job, false)</code> 注入编码失败。只移除与失败版本相同的快照，避免把后一次提交也删掉。<code class="language-plaintext highlighter-rouge">drain(key, false)</code> 注入写入失败，保留字节和等待者，下次继续。两次编码合并后只需写一次，两个等待者却都必须结束等待。<code class="language-plaintext highlighter-rouge">retired</code> 统计已结束的请求数，其中也包括失败和被新版覆盖的请求。</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>交付顺序</th>
+      <th>保护条件</th>
+      <th>删掉条件的结果</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>8 入队，7 再入队</td>
+      <td>待写字节保留较大版本，等待者合并</td>
+      <td>文件会保存旧窗</td>
+    </tr>
+    <tr>
+      <td>8 已写完，7 才入队</td>
+      <td>写前和该坐标最后成功版本比较</td>
+      <td>队列为空时旧版本逆序覆盖</td>
+    </tr>
+    <tr>
+      <td>7 编码失败，8 仍在编码</td>
+      <td>按版本删除 <code class="language-plaintext highlighter-rouge">live</code> 记录</td>
+      <td>折返时可能读回更旧的文件</td>
+    </tr>
+    <tr>
+      <td>8 写入失败</td>
+      <td>保留待写字节，将失败报告给刷新者</td>
+      <td>调用方误报保存成功</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>参考实现将热重试限制在连续三次失败，随后把该项移出当前轮次，保留到下个刷新点再排队。关闭时最后一次排空仍失败会记录丢失并结束等待。持续写失败需要让业务及时中止正常退出流程，给玩家保留恢复机会。</p>
+
+<h3 id="63-刷新退出与读回">6.3 刷新、退出与读回</h3>
+
+<p>显示“已保存”之前，在更新循环外对已初始化的权威世界请求同步保存。管理器迭代中、编号失效或尚未初始化都会失败。远端副本的同名调用可以直接返回成功，因为本端没有待写归档。它不能确认房主的磁盘状态。</p>
+
+<p>普通批量保存可在受理时清脏，即使调用者选择等待，也未必汇总了后台错误。需要可确认的保存时，依次执行以下操作。</p>
+
+<ol>
+  <li><strong>记录本次范围。</strong> 等先前的世界工作收尾，记下失败计数，收集脏区块，分别记录已受理和提交失败的项。</li>
+  <li><strong>等待编码和写入。</strong> 先等编码工作结束，保证写请求已经入队，再让 I/O 线程唤醒退避项、排空队列并刷新文件。</li>
+  <li><strong>核对结果。</strong> 同步成功且失败计数没有增加，才清理本批已受理项。若另有提交失败，整体仍返回失败。允许等待期间继续编辑的系统还要比较每项的编辑版本，不能清掉新修改的脏标记。</li>
+</ol>
+
+<p>关闭时先停复制，再释放观察者，让他们在区块提供者仍然有效时撤销票据，最后关闭提供者。释放同步世界失败可以提前返回。若已进入最终区域刷新，即使失败也可能继续移除映射、销毁实例。收到失败先按编号重新查询，避免拿旧指针再次保存。</p>
+
+<p>跨进程实验直接把最终的两段写入新目录，用它检验文件的读写。上面的内存队列单独检验乱序和重试。写文件时先用临时名，成功关闭后才改名。格式为三字节文件头和两个固定长度的段，读回时逐格检查状态、截断和尾部垃圾。</p>
+
+<div class="language-cpp highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="k">namespace</span> <span class="n">fs</span> <span class="o">=</span> <span class="n">std</span><span class="o">::</span><span class="n">filesystem</span><span class="p">;</span>
+
+<span class="kt">void</span> <span class="nf">saveWall</span><span class="p">(</span><span class="k">const</span> <span class="n">World</span><span class="o">&amp;</span> <span class="n">w</span><span class="p">,</span> <span class="k">const</span> <span class="n">fs</span><span class="o">::</span><span class="n">path</span><span class="o">&amp;</span> <span class="n">dir</span><span class="p">)</span> <span class="p">{</span>
+    <span class="k">if</span> <span class="p">(</span><span class="o">!</span><span class="n">fs</span><span class="o">::</span><span class="n">create_directory</span><span class="p">(</span><span class="n">dir</span><span class="p">))</span>
+        <span class="k">throw</span> <span class="n">std</span><span class="o">::</span><span class="n">runtime_error</span><span class="p">(</span><span class="s">"use a new directory"</span><span class="p">);</span>
+    <span class="n">std</span><span class="o">::</span><span class="n">ofstream</span> <span class="n">out</span><span class="p">;</span>
+    <span class="n">out</span><span class="p">.</span><span class="n">exceptions</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">ios</span><span class="o">::</span><span class="n">failbit</span> <span class="o">|</span> <span class="n">std</span><span class="o">::</span><span class="n">ios</span><span class="o">::</span><span class="n">badbit</span><span class="p">);</span>
+    <span class="n">out</span><span class="p">.</span><span class="n">open</span><span class="p">(</span><span class="n">dir</span> <span class="o">/</span> <span class="s">"wall.tmp"</span><span class="p">,</span> <span class="n">std</span><span class="o">::</span><span class="n">ios</span><span class="o">::</span><span class="n">binary</span><span class="p">);</span>
+    <span class="n">out</span> <span class="o">&lt;&lt;</span> <span class="s">"W1</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+    <span class="k">for</span> <span class="p">(</span><span class="k">const</span> <span class="n">Key</span><span class="o">&amp;</span> <span class="n">k</span> <span class="o">:</span> <span class="p">{</span><span class="n">P</span><span class="p">.</span><span class="n">key</span><span class="p">,</span> <span class="n">Q</span><span class="p">.</span><span class="n">key</span><span class="p">})</span> <span class="p">{</span>
+        <span class="k">const</span> <span class="k">auto</span> <span class="n">cells</span> <span class="o">=</span> <span class="n">w</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">k</span><span class="p">).</span><span class="n">capture</span><span class="p">();</span>
+        <span class="k">for</span> <span class="p">(</span><span class="n">Id</span> <span class="n">id</span> <span class="o">:</span> <span class="o">*</span><span class="n">cells</span><span class="p">)</span> <span class="p">{</span>
+            <span class="k">if</span> <span class="p">(</span><span class="n">id</span> <span class="o">!=</span> <span class="n">Stone</span> <span class="o">&amp;&amp;</span> <span class="n">id</span> <span class="o">!=</span> <span class="n">Air</span><span class="p">)</span> <span class="k">throw</span> <span class="n">std</span><span class="o">::</span><span class="n">runtime_error</span><span class="p">(</span><span class="s">"unknown id"</span><span class="p">);</span>
+            <span class="n">out</span><span class="p">.</span><span class="n">put</span><span class="p">(</span><span class="n">id</span> <span class="o">==</span> <span class="n">Stone</span> <span class="o">?</span> <span class="sc">'1'</span> <span class="o">:</span> <span class="sc">'0'</span><span class="p">);</span>
+        <span class="p">}</span>
+    <span class="p">}</span>
+    <span class="n">out</span><span class="p">.</span><span class="n">close</span><span class="p">();</span>
+    <span class="n">fs</span><span class="o">::</span><span class="n">rename</span><span class="p">(</span><span class="n">dir</span> <span class="o">/</span> <span class="s">"wall.tmp"</span><span class="p">,</span> <span class="n">dir</span> <span class="o">/</span> <span class="s">"wall.txt"</span><span class="p">);</span>
+<span class="p">}</span>
+
+<span class="n">World</span> <span class="nf">loadWall</span><span class="p">(</span><span class="k">const</span> <span class="n">fs</span><span class="o">::</span><span class="n">path</span><span class="o">&amp;</span> <span class="n">dir</span><span class="p">)</span> <span class="p">{</span>
+    <span class="n">std</span><span class="o">::</span><span class="n">ifstream</span> <span class="n">in</span><span class="p">(</span><span class="n">dir</span> <span class="o">/</span> <span class="s">"wall.txt"</span><span class="p">,</span> <span class="n">std</span><span class="o">::</span><span class="n">ios</span><span class="o">::</span><span class="n">binary</span><span class="p">);</span>
+    <span class="k">if</span> <span class="p">(</span><span class="n">in</span><span class="p">.</span><span class="n">get</span><span class="p">()</span> <span class="o">!=</span> <span class="sc">'W'</span> <span class="o">||</span> <span class="n">in</span><span class="p">.</span><span class="n">get</span><span class="p">()</span> <span class="o">!=</span> <span class="sc">'1'</span> <span class="o">||</span> <span class="n">in</span><span class="p">.</span><span class="n">get</span><span class="p">()</span> <span class="o">!=</span> <span class="sc">'\n'</span><span class="p">)</span>
+        <span class="k">throw</span> <span class="n">std</span><span class="o">::</span><span class="n">runtime_error</span><span class="p">(</span><span class="s">"missing file or bad header"</span><span class="p">);</span>
+    <span class="n">World</span> <span class="n">w</span><span class="p">;</span>
+    <span class="k">for</span> <span class="p">(</span><span class="k">const</span> <span class="n">Key</span><span class="o">&amp;</span> <span class="n">k</span> <span class="o">:</span> <span class="p">{</span><span class="n">P</span><span class="p">.</span><span class="n">key</span><span class="p">,</span> <span class="n">Q</span><span class="p">.</span><span class="n">key</span><span class="p">})</span> <span class="p">{</span>
+        <span class="n">Section</span><span class="o">&amp;</span> <span class="n">s</span> <span class="o">=</span> <span class="n">w</span><span class="p">[</span><span class="n">k</span><span class="p">];</span>
+        <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">i</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">i</span> <span class="o">&lt;</span> <span class="n">Count</span><span class="p">;</span> <span class="o">++</span><span class="n">i</span><span class="p">)</span> <span class="p">{</span>
+            <span class="k">const</span> <span class="kt">int</span> <span class="n">c</span> <span class="o">=</span> <span class="n">in</span><span class="p">.</span><span class="n">get</span><span class="p">();</span>
+            <span class="k">if</span> <span class="p">(</span><span class="n">c</span> <span class="o">!=</span> <span class="sc">'0'</span> <span class="o">&amp;&amp;</span> <span class="n">c</span> <span class="o">!=</span> <span class="sc">'1'</span><span class="p">)</span> <span class="k">throw</span> <span class="n">std</span><span class="o">::</span><span class="n">runtime_error</span><span class="p">(</span><span class="s">"bad cell"</span><span class="p">);</span>
+            <span class="n">s</span><span class="p">.</span><span class="n">set</span><span class="p">(</span><span class="n">i</span><span class="p">,</span> <span class="n">c</span> <span class="o">==</span> <span class="sc">'1'</span> <span class="o">?</span> <span class="n">Stone</span> <span class="o">:</span> <span class="n">Air</span><span class="p">);</span>
+        <span class="p">}</span>
+    <span class="p">}</span>
+    <span class="k">if</span> <span class="p">(</span><span class="n">in</span><span class="p">.</span><span class="n">get</span><span class="p">()</span> <span class="o">!=</span> <span class="n">std</span><span class="o">::</span><span class="n">char_traits</span><span class="o">&lt;</span><span class="kt">char</span><span class="o">&gt;::</span><span class="n">eof</span><span class="p">()</span> <span class="o">||</span> <span class="n">in</span><span class="p">.</span><span class="n">bad</span><span class="p">())</span>
+        <span class="k">throw</span> <span class="n">std</span><span class="o">::</span><span class="n">runtime_error</span><span class="p">(</span><span class="s">"trailing data or read error"</span><span class="p">);</span>
+    <span class="k">return</span> <span class="n">w</span><span class="p">;</span>
+<span class="p">}</span>
+</code></pre></div></div>
+
+<p>下一个进程没有 <code class="language-plaintext highlighter-rouge">live</code> 和 <code class="language-plaintext highlighter-rouge">pending</code>。它能读回完整窗口，才证明这次普通关闭后文件可恢复。断电一致性还取决于真实存储的刷新、目录项和恢复协议。</p>
+
+<h2 id="7-视距与编辑预算">7. 视距与编辑预算</h2>
+
+<h3 id="71-驻留集合与内存">7.1 驻留集合与内存</h3>
+
+<p>忽略地图边界和视距上限。发送半径为 r，预取余量为 m，X、Z 都取闭区间。发送范围有 <code class="language-plaintext highlighter-rouge">(2r + 1)²</code> 个坐标，加载范围有 <code class="language-plaintext highlighter-rouge">[2(r + m) + 1]²</code> 个。把半径从 4 提到 8，发送坐标从 81 增至 289。余量固定一圈时，加载坐标从 121 增至 361。</p>
+
+<p>当 r 为 8，向东跨一个区块，比较新旧范围需要检查并集包围盒内 <code class="language-plaintext highlighter-rouge">18 × 17 = 306</code> 个坐标。新增和离开各 17 个。三位玩家同行，仍有 51 次进入发送范围的回调，但加载坐标的并集只有 361 个。三人分散且范围互不重叠时，并集为 1,083 个。</p>
+
+<p>假设每块恰有八段使用 4 位索引，仅这一项就从 <code class="language-plaintext highlighter-rouge">361 × 8 × 2 KiB ≈ 5.64 MiB</code> 增至 16.92 MiB。生成依赖、其他票据、待卸载对象、光照、网格和写时复制留下的旧数组另计。若延迟发生在 B 已经安装之后，增加预取圈数通常只会多留数据。先量从进入加载范围到可查询的时间，再决定要不要加圈。</p>
+
+<h3 id="72-窗口位置与传输量">7.2 窗口位置与传输量</h3>
+
+<p>把小窗扩大到 12 × 12 格，固定 <code class="language-plaintext highlighter-rouge">z = 8</code>，Y 从 2 到 13。假设三位观察者都有可用基线，队列还有余量，两次收集之间只改变这些普通石头。把整个窗口右移八格，传输策略会跟着变。</p>
 
 <figure style="max-width:610px;margin:1.5em auto">
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 528 268" width="100%" role="img" aria-label="正视石墙，虚线代表区块边界。左图的十二乘十二窗口全部在 A 内，共修改一百四十四格。右图把窗口右移八格，A 和 B 各修改七十二格。">
@@ -896,103 +1122,315 @@ LevelAccessor  根据标志处理更新和邻居通知
 </svg>
 </figure>
 
-<p>图中虚线是 A、B 的边界。先算直接影响的网格段，再按区块数一遍变更位置。</p>
+<p>从 X 等于 2 开始，外扩一格仍在 A 内。只影响一个网格段，却让 A 的 144 个不同位置突破上限。从 10 开始，横跨 A、B，网格要处理两段，但每块只有 <code class="language-plaintext highlighter-rouge">6 × 12 = 72</code> 个变化。下面计算同一扇窗落入的变更集合。</p>
 
-<ol>
-  <li><strong>左图，X 从 2 到 13。</strong> 外扩一格仍在 A 的同一段，直接涉及 1 个段。A 内有 144 个不同位置，登记第 129 个时变更集溢出。服务端无法沿用这批增量，已建立基线的接收方会重新获取 A。</li>
-  <li><strong>右图，X 从 10 到 21。</strong> 窗口跨过了 P 和 Q，这次两格都挖掉。直接涉及 2 个段，A、B 各改 <code class="language-plaintext highlighter-rouge">6 × 12 = 72</code> 格，能分别编码成两条批量增量。</li>
-</ol>
+<div class="language-cpp highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="k">using</span> <span class="n">Batches</span> <span class="o">=</span> <span class="n">std</span><span class="o">::</span><span class="n">map</span><span class="o">&lt;</span><span class="n">ChunkKey</span><span class="p">,</span> <span class="n">Batch</span><span class="o">&gt;</span><span class="p">;</span>
 
-<p>门槛来自 <code class="language-plaintext highlighter-rouge">MiniBlock2/World/ChunkChangeSet.h:55 Record</code>。每个区块按段号和局部索引去重，上限为 128 个位置。反复开窗补墙 129 次，如果只动 P 且中间没有收集，仍然只占一个位置。服务端在 <code class="language-plaintext highlighter-rouge">VoxelWorldReplicationServer.cpp:899 QueueChunkDelta</code> 中按位置读取最终状态。变更集溢出时，这个函数返回失败，同文件第 1038 行对已初始化的接收方安排重新获取。</p>
+<span class="n">Batches</span> <span class="nf">cutWindow</span><span class="p">(</span><span class="kt">int</span> <span class="n">left</span><span class="p">)</span> <span class="p">{</span>
+    <span class="k">if</span> <span class="p">(</span><span class="n">left</span> <span class="o">&lt;</span> <span class="mi">0</span> <span class="o">||</span> <span class="n">left</span> <span class="o">&gt;</span> <span class="mi">20</span><span class="p">)</span> <span class="k">throw</span> <span class="n">std</span><span class="o">::</span><span class="n">out_of_range</span><span class="p">(</span><span class="s">"window outside wall"</span><span class="p">);</span>
+    <span class="n">Batches</span> <span class="n">batches</span><span class="p">;</span>
+    <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">x</span> <span class="o">=</span> <span class="n">left</span><span class="p">;</span> <span class="n">x</span> <span class="o">&lt;</span> <span class="n">left</span> <span class="o">+</span> <span class="mi">12</span><span class="p">;</span> <span class="o">++</span><span class="n">x</span><span class="p">)</span>
+        <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">y</span> <span class="o">=</span> <span class="mi">2</span><span class="p">;</span> <span class="n">y</span> <span class="o">&lt;=</span> <span class="mi">13</span><span class="p">;</span> <span class="o">++</span><span class="n">y</span><span class="p">)</span> <span class="p">{</span>
+            <span class="k">const</span> <span class="n">Cell</span> <span class="n">c</span> <span class="o">=</span> <span class="n">locate</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="mi">8</span><span class="p">);</span>
+            <span class="k">const</span> <span class="k">auto</span> <span class="p">[</span><span class="n">sx</span><span class="p">,</span> <span class="n">sy</span><span class="p">,</span> <span class="n">sz</span><span class="p">]</span> <span class="o">=</span> <span class="n">c</span><span class="p">.</span><span class="n">key</span><span class="p">;</span>
+            <span class="n">batches</span><span class="p">[{</span><span class="n">sx</span><span class="p">,</span> <span class="n">sz</span><span class="p">}].</span><span class="n">add</span><span class="p">(</span><span class="n">sy</span><span class="p">,</span> <span class="n">c</span><span class="p">.</span><span class="n">index</span><span class="p">);</span>
+        <span class="p">}</span>
+    <span class="k">return</span> <span class="n">batches</span><span class="p">;</span>
+<span class="p">}</span>
+</code></pre></div></div>
 
-<p>批量增量每项用 2 字节存段号、2 字节存局部索引、4 字节存状态编号（<code class="language-plaintext highlighter-rouge">VoxelWorldPacketCodec.cpp:136 EncodeChunkChanges</code>）。右图每位玩家的条目载荷为 <code class="language-plaintext highlighter-rouge">2 × 72 × 8 = 1,152</code> 字节。三位玩家每秒各收到 10 批这样的拆建变化，合计 <code class="language-plaintext highlighter-rouge">3 × 10 × 1,152 = 34,560</code> 字节/秒，约 33.75 KiB/s。消息头、回执和重传另计。左图要测重新获取时的缓存命中和实际传输量，才能比较两种布局的总带宽。</p>
+<p>第二种位置的条目载荷为每人 <code class="language-plaintext highlighter-rouge">2 × 72 × 8 = 1,152</code> 字节。若每秒出现十批，三人合计 34,560 字节每秒，即 33.75 KiB/s，未计消息头、回执和重传。第一种位置需要记录重新获取时的缓存命中和实发字节才能比较。若把 144 格拆到两个收集周期，原地也能走两批增量，代价是远端可能先看见半扇窗。</p>
 
-<p><strong>窗口挪了八格，网格更新范围变大了，网络却从重新获取变成了两份增量。</strong> 评估批量编辑时，要同时看变更在空间上怎么分布，以及系统多久收集一次。</p>
-
-<h3 id="73-连续拆墙时哪条队列先积压">7.3 连续拆墙时，哪条队列先积压</h3>
-
-<p>玩家沿着墙连续拆建，窗沿越来越晚才出现。先固定相机、停止编辑，观察队首等了多久、队列能否排空。以不合并、不丢弃的上传队列为例，如果连续 10 次更新每次入队 24 项、取出 20 项，仅这段时间就净增了 <code class="language-plaintext highlighter-rouge">10 × (24 − 20) = 40</code> 项。</p>
-
-<table>
-  <thead>
-    <tr>
-      <th>路径</th>
-      <th>常规更新中的限制</th>
-      <th>要分开记录的量</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td>网格</td>
-      <td>最多取 20 个视图段待编译，另取最多 20 个上传项</td>
-      <td>去重后的脏段数、实际编译段数、上传项数和字节数</td>
-    </tr>
-    <tr>
-      <td>碰撞</td>
-      <td>启动最多 8 个构建，在途最多 8 个，处理最多 4 个结果，配置可进一步降低</td>
-      <td>等待数、在途数、完成积压、过期数和安装数</td>
-    </tr>
-    <tr>
-      <td>存档</td>
-      <td>并行编码，按坐标合并待写项，由同一 I/O 线程串行写入</td>
-      <td>快照字节数、编码耗时、待写坐标数、重试和刷新耗时</td>
-    </tr>
-  </tbody>
-</table>
-
-<p>网格的两个 20 来自 <code class="language-plaintext highlighter-rouge">MiniBlockCommon.cpp:36</code>。第一个限制 <code class="language-plaintext highlighter-rouge">BlockWorldRenderer.cpp:736 ProcessViewSectionToCompile</code> 取出的 <code class="language-plaintext highlighter-rouge">ViewSection</code> 数，第二个限制第 783 行消费的 <code class="language-plaintext highlighter-rouge">RenderSection</code> 数。同一区块的多个段可以进入同一份编译工作。假设上传队列已有 45 项，之后没有新项，每次都用满可用额度，就要分 <code class="language-plaintext highlighter-rouge">20 + 20 + 5</code> 三次处理。强制排空路径另算。若手里只有“45 个脏段”这个计数，还缺少实际上传项数和任务完成时刻，无法预测第几帧能看见窗。</p>
-
-<p>碰撞上限见 <code class="language-plaintext highlighter-rouge">TerrainPhysicsSystem.cpp:61</code>、<code class="language-plaintext highlighter-rouge">StartBuilds</code> 和 <code class="language-plaintext highlighter-rouge">Tick</code>。假设更新开始前已有 8 个在途任务，结果全在完成队列里。系统先尝试启动任务，此时在途名额仍满。随后最多处理 4 个结果，释放的名额要等下次更新才能用。过期结果也占处理额度。连续开窗、补墙时，后台很忙，真正装进场景的新形状却可能很少。</p>
-
-<p>存档可以用两个动作做对照。反复改同一扇窗并多次保存，待写记录若能合并，写入次数会少于编码次数。沿路在不同区块各开一扇窗再保存，坐标不同，合并帮不上忙。若停止编辑后待写字节仍长时间不降，就查写入耗时和失败重试。</p>
-
-<h3 id="74-怎样在延迟内存与恢复成本之间取舍">7.4 怎样在延迟、内存与恢复成本之间取舍</h3>
-
-<p>如果窗沿迟迟没出现，应该给后台更多任务，还是让主线程每帧多上传几份网格？先找出时间花在哪里，再比较收益和代价。</p>
+<h3 id="73-编译上传与物理队列">7.3 编译、上传与物理队列</h3>
 
 <table>
   <thead>
     <tr>
-      <th>设计选择</th>
-      <th>受益的场景</th>
-      <th>代价与判断依据</th>
+      <th>常规更新步骤</th>
+      <th>参考设置</th>
+      <th>应同时记录</th>
     </tr>
   </thead>
   <tbody>
     <tr>
-      <td>提前加载一圈，或进入发送范围再加载</td>
-      <td>玩家快速接近墙，预取能让读档和生成提早开始</td>
-      <td>多占驻留内存。若 B 早已可查，扩大范围解决不了上传排队</td>
+      <td>从视图段队列取工作</td>
+      <td>每轮最多 20 个视图段</td>
+      <td>去重前后数量、实际入队的区块列数、快照寿命</td>
     </tr>
     <tr>
-      <td>写时复制，或等待旧读者结束</td>
-      <td>后台还在读旧墙时，主线程就能补墙</td>
-      <td>新旧表可能同时存活。内存吃紧时，先检查旧快照持有时间</td>
+      <td>从上传队列取工作</td>
+      <td>每轮最多 20 个渲染对象</td>
+      <td>每项字节、队首等待、主线程提交耗时</td>
     </tr>
     <tr>
-      <td>分批更新，或一次排空</td>
-      <td>集中拆墙时，分批能把主线程工作分摊到多帧</td>
-      <td>窗沿可能晚出现。单份网格很大时，还要看实际耗时和字节数</td>
+      <td>地形碰撞</td>
+      <td>每次最多启动 8 个，在途最多 8 个，消费最多 4 个结果，可调低</td>
+      <td>过期、失败、重试与真正安装的数量</td>
     </tr>
     <tr>
-      <td>发送增量，或重新获取区块</td>
-      <td>稀疏修改只需传位置和新状态</td>
-      <td>要维护每位玩家的基线。频繁溢出时，比较重新获取的流量与分批发送的等待时间</td>
-    </tr>
-    <tr>
-      <td>异步保存，或等待刷新</td>
-      <td>异步保存期间可以继续编辑</td>
-      <td>集中等待可能拉长退出时间。显示“已保存”前要核对同步结果和失败计数</td>
+      <td>区域文件</td>
+      <td>并行编码，同坐标合并，单 I/O 线程写</td>
+      <td>最新受理、最后写入、待写字节和刷新时间</td>
     </tr>
   </tbody>
 </table>
 
-<p>实际复验时，用相同设备、构建、存档和移动路线，一次只改一项条件。分别在只有一位远端玩家、三位远端玩家同时在线时重复开窗，再单独改变视距、窗的位置或每批编辑量。预热后的编辑和首次读档分开统计，保留超时和失败样本。</p>
+<p>编译入口的 20 个段可以落在同一列。上传已有 45 项时，无新增、无合并且每次用满额度，需 <code class="language-plaintext highlighter-rouge">20 + 20 + 5</code> 三轮。反过来，只知道有 45 个脏段，推不出上传要等几帧。若每轮到 24 项、出 20 项，十轮就多积压 40 项。临时提高上传额度做对照，同时看首帧正确显示时间和主线程帧耗时，强制排空另计。</p>
 
-<ol>
-  <li><strong>玩家等了多久。</strong> 在发起端用同一时钟，分别记录发出完成请求到收到回执、首次看见正确窗沿、射线首次穿过洞口的延迟。报告中位数和第 95 百分位。跨端用操作序号、区块坐标和版本关联，避免直接相减未校准的两台机器时钟。</li>
-  <li><strong>时间花在哪里。</strong> 在各端分别记录入队、开始、完成和应用时刻，拆开排队与执行。同步看主线程帧时间、后台任务耗时、GPU 帧时间、内存峰值、实际发送字节和存档刷新耗时。可以并行的工作按时间线找出影响结果的等待点。</li>
-  <li><strong>优化有没有改变结果。</strong> 诊断上传积压时，只提高上传额度做对照。若积压下降、窗沿更早出现，同时帧时间仍满足目标，再保留改动。若 B 首次编译读到的 P 仍是石头，就回到第 4、5 节查快照和基线。最后照第 6.2 节补墙、重开窗并重启读档，确认画面、碰撞和存档都跟上了最后一次写入。</li>
-</ol>
+<p>碰撞按先启动、再取结果的顺序推进。八个在途任务即使都已算完，只要结果尚未出队，本轮启动时仍没有名额。随后最多消费四个，释放的名额留到下轮。连续拆建时，过期也占消费额度，监控必须区分出队数和实际安装数。</p>
 
-<p>回到最初只挖掉 P 的那扇窗。Q 新露出的面要写到哪里，和谁共用缓冲，拆掉最后一块砖又怎样清掉旧阴影？下一篇<a href="/2026/12/16/terrain-mesh-batching/">方块地形合批与局部重建</a>从两层楼的顶点与索引继续展开。</p>
+<h2 id="8-双区块实验与故障定位">8. 双区块实验与故障定位</h2>
+
+<h3 id="81-开窗补墙与乱序交付">8.1 开窗、补墙与乱序交付</h3>
+
+<p>下面的入口先让 B 缺席，再装齐两段。开窗后故意重放同一操作序号、送入无效增量、延迟交付旧网格与旧形状。保存时分别让旧编码在新版写入前后返回。任一检查失败，程序会输出检查名称并以非零状态退出。</p>
+
+<div class="language-cpp highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="kt">void</span> <span class="nf">check</span><span class="p">(</span><span class="kt">bool</span> <span class="n">ok</span><span class="p">,</span> <span class="k">const</span> <span class="kt">char</span><span class="o">*</span> <span class="n">what</span><span class="p">)</span> <span class="p">{</span>
+    <span class="k">if</span> <span class="p">(</span><span class="o">!</span><span class="n">ok</span><span class="p">)</span> <span class="k">throw</span> <span class="n">std</span><span class="o">::</span><span class="n">runtime_error</span><span class="p">(</span><span class="n">what</span><span class="p">);</span>
+<span class="p">}</span>
+
+<span class="kt">void</span> <span class="nf">verifyWindow</span><span class="p">(</span><span class="k">const</span> <span class="n">World</span><span class="o">&amp;</span> <span class="n">w</span><span class="p">)</span> <span class="p">{</span>
+    <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">x</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">x</span> <span class="o">&lt;</span> <span class="mi">32</span><span class="p">;</span> <span class="o">++</span><span class="n">x</span><span class="p">)</span>
+        <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">y</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">y</span> <span class="o">&lt;</span> <span class="n">Edge</span><span class="p">;</span> <span class="o">++</span><span class="n">y</span><span class="p">)</span>
+            <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">z</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">z</span> <span class="o">&lt;</span> <span class="n">Edge</span><span class="p">;</span> <span class="o">++</span><span class="n">z</span><span class="p">)</span> <span class="p">{</span>
+                <span class="k">const</span> <span class="n">Cell</span> <span class="n">c</span> <span class="o">=</span> <span class="n">locate</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">z</span><span class="p">);</span>
+                <span class="k">const</span> <span class="kt">bool</span> <span class="n">hole</span> <span class="o">=</span> <span class="n">x</span> <span class="o">==</span> <span class="mi">15</span> <span class="o">&amp;&amp;</span> <span class="n">y</span> <span class="o">==</span> <span class="mi">8</span><span class="p">;</span>
+                <span class="k">const</span> <span class="n">Id</span> <span class="n">expected</span> <span class="o">=</span> <span class="p">(</span><span class="n">z</span> <span class="o">==</span> <span class="mi">8</span> <span class="o">&amp;&amp;</span> <span class="o">!</span><span class="n">hole</span><span class="p">)</span> <span class="o">?</span> <span class="n">Stone</span> <span class="o">:</span> <span class="n">Air</span><span class="p">;</span>
+                <span class="n">check</span><span class="p">(</span><span class="n">w</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">c</span><span class="p">.</span><span class="n">key</span><span class="p">).</span><span class="n">get</span><span class="p">(</span><span class="n">c</span><span class="p">.</span><span class="n">index</span><span class="p">)</span> <span class="o">==</span> <span class="n">expected</span><span class="p">,</span> <span class="s">"wall mismatch"</span><span class="p">);</span>
+            <span class="p">}</span>
+<span class="p">}</span>
+
+<span class="kt">void</span> <span class="nf">experiment</span><span class="p">(</span><span class="k">const</span> <span class="n">fs</span><span class="o">::</span><span class="n">path</span><span class="o">&amp;</span> <span class="n">dir</span><span class="p">)</span> <span class="p">{</span>
+    <span class="n">World</span> <span class="n">staging</span><span class="p">;</span>
+    <span class="n">staging</span><span class="p">.</span><span class="n">try_emplace</span><span class="p">(</span><span class="n">P</span><span class="p">.</span><span class="n">key</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">fillWall</span><span class="p">(</span><span class="n">staging</span><span class="p">,</span> <span class="n">Stone</span><span class="p">)</span> <span class="o">==</span> <span class="mi">256</span> <span class="o">&amp;&amp;</span> <span class="n">fillWall</span><span class="p">(</span><span class="n">staging</span><span class="p">,</span> <span class="n">Stone</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span><span class="p">,</span>
+          <span class="s">"partial fill"</span><span class="p">);</span>
+    <span class="n">staging</span><span class="p">.</span><span class="n">try_emplace</span><span class="p">(</span><span class="n">Q</span><span class="p">.</span><span class="n">key</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">fillWall</span><span class="p">(</span><span class="n">staging</span><span class="p">,</span> <span class="n">Air</span><span class="p">)</span> <span class="o">==</span> <span class="mi">256</span> <span class="o">&amp;&amp;</span> <span class="n">fillWall</span><span class="p">(</span><span class="n">staging</span><span class="p">,</span> <span class="n">Stone</span><span class="p">)</span> <span class="o">==</span> <span class="mi">512</span><span class="p">,</span>
+          <span class="s">"complete fill"</span><span class="p">);</span>
+    <span class="n">World</span> <span class="n">w</span> <span class="o">=</span> <span class="n">makeWall</span><span class="p">();</span>
+    <span class="k">auto</span> <span class="n">closedMesh</span> <span class="o">=</span> <span class="n">EdgeMesh</span><span class="o">::</span><span class="n">build</span><span class="p">(</span><span class="n">w</span><span class="p">);</span>
+    <span class="k">auto</span><span class="o">&amp;</span> <span class="n">a</span> <span class="o">=</span> <span class="n">w</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">P</span><span class="p">.</span><span class="n">key</span><span class="p">);</span>
+    <span class="k">const</span> <span class="k">auto</span> <span class="n">old</span> <span class="o">=</span> <span class="n">a</span><span class="p">.</span><span class="n">capture</span><span class="p">();</span>
+    <span class="k">const</span> <span class="k">auto</span> <span class="n">b</span> <span class="o">=</span> <span class="n">w</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">Q</span><span class="p">.</span><span class="n">key</span><span class="p">).</span><span class="n">capture</span><span class="p">();</span>
+    <span class="n">Replica</span> <span class="n">peer</span><span class="p">{</span><span class="mi">7</span><span class="p">,</span> <span class="mi">100</span><span class="p">,</span> <span class="n">a</span><span class="p">};</span>
+    <span class="n">Dig</span> <span class="n">canceled</span><span class="p">;</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">canceled</span><span class="p">.</span><span class="n">handle</span><span class="p">(</span><span class="n">w</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">100</span><span class="p">,</span> <span class="n">Action</span><span class="o">::</span><span class="n">Start</span><span class="p">,</span> <span class="n">P</span><span class="p">,</span> <span class="nb">true</span><span class="p">),</span> <span class="s">"begin cancel"</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">canceled</span><span class="p">.</span><span class="n">handle</span><span class="p">(</span><span class="n">w</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">101</span><span class="p">,</span> <span class="n">Action</span><span class="o">::</span><span class="n">Cancel</span><span class="p">,</span> <span class="n">P</span><span class="p">,</span> <span class="nb">true</span><span class="p">),</span> <span class="s">"cancel"</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="o">!</span><span class="n">canceled</span><span class="p">.</span><span class="n">handle</span><span class="p">(</span><span class="n">w</span><span class="p">,</span> <span class="mi">3</span><span class="p">,</span> <span class="mi">125</span><span class="p">,</span> <span class="n">Action</span><span class="o">::</span><span class="n">Finish</span><span class="p">,</span> <span class="n">P</span><span class="p">,</span> <span class="nb">true</span><span class="p">)</span> <span class="o">&amp;&amp;</span>
+          <span class="o">!</span><span class="n">canceled</span><span class="p">.</span><span class="n">handle</span><span class="p">(</span><span class="n">w</span><span class="p">,</span> <span class="mi">4</span><span class="p">,</span> <span class="mi">126</span><span class="p">,</span> <span class="n">Action</span><span class="o">::</span><span class="n">Start</span><span class="p">,</span> <span class="n">P</span><span class="p">,</span> <span class="nb">false</span><span class="p">),</span> <span class="s">"cancel or deny"</span><span class="p">);</span>
+    <span class="n">Dig</span> <span class="n">dig</span><span class="p">;</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">dig</span><span class="p">.</span><span class="n">handle</span><span class="p">(</span><span class="n">w</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">200</span><span class="p">,</span> <span class="n">Action</span><span class="o">::</span><span class="n">Start</span><span class="p">,</span> <span class="n">P</span><span class="p">,</span> <span class="nb">true</span><span class="p">,</span> <span class="mf">1.25f</span><span class="p">),</span> <span class="s">"start"</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">a</span><span class="p">.</span><span class="n">get</span><span class="p">(</span><span class="n">P</span><span class="p">.</span><span class="n">index</span><span class="p">)</span> <span class="o">==</span> <span class="n">Stone</span> <span class="o">&amp;&amp;</span> <span class="n">dig</span><span class="p">.</span><span class="n">wait</span> <span class="o">==</span> <span class="mi">25</span><span class="p">,</span> <span class="s">"start changed wall"</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="o">!</span><span class="n">dig</span><span class="p">.</span><span class="n">handle</span><span class="p">(</span><span class="n">w</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">224</span><span class="p">,</span> <span class="n">Action</span><span class="o">::</span><span class="n">Finish</span><span class="p">,</span> <span class="n">P</span><span class="p">,</span> <span class="nb">true</span><span class="p">),</span> <span class="s">"early finish"</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="o">!</span><span class="n">dig</span><span class="p">.</span><span class="n">handle</span><span class="p">(</span><span class="n">w</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">225</span><span class="p">,</span> <span class="n">Action</span><span class="o">::</span><span class="n">Finish</span><span class="p">,</span> <span class="n">P</span><span class="p">,</span> <span class="nb">true</span><span class="p">),</span> <span class="s">"replayed finish"</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">dig</span><span class="p">.</span><span class="n">handle</span><span class="p">(</span><span class="n">w</span><span class="p">,</span> <span class="mi">3</span><span class="p">,</span> <span class="mi">225</span><span class="p">,</span> <span class="n">Action</span><span class="o">::</span><span class="n">Finish</span><span class="p">,</span> <span class="n">P</span><span class="p">,</span> <span class="nb">true</span><span class="p">),</span> <span class="s">"finish"</span><span class="p">);</span>
+    <span class="k">auto</span> <span class="n">openMesh</span> <span class="o">=</span> <span class="n">EdgeMesh</span><span class="o">::</span><span class="n">build</span><span class="p">(</span><span class="n">w</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="o">!</span><span class="n">closedMesh</span><span class="p">.</span><span class="n">current</span><span class="p">(</span><span class="n">w</span><span class="p">)</span> <span class="o">&amp;&amp;</span> <span class="n">openMesh</span><span class="p">.</span><span class="n">current</span><span class="p">(</span><span class="n">w</span><span class="p">)</span> <span class="o">&amp;&amp;</span> <span class="n">openMesh</span><span class="p">.</span><span class="n">visible</span><span class="p">,</span>
+          <span class="s">"neighbor revision"</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="o">!</span><span class="n">leftFace</span><span class="p">(</span><span class="n">old</span><span class="p">,</span> <span class="n">b</span><span class="p">)</span> <span class="o">&amp;&amp;</span> <span class="n">leftFace</span><span class="p">(</span><span class="n">a</span><span class="p">.</span><span class="n">capture</span><span class="p">(),</span> <span class="n">b</span><span class="p">),</span> <span class="s">"edge face"</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">affected</span><span class="p">(</span><span class="mi">15</span><span class="p">,</span> <span class="mi">8</span><span class="p">,</span> <span class="mi">8</span><span class="p">)</span> <span class="o">==</span> <span class="n">std</span><span class="o">::</span><span class="n">set</span><span class="o">&lt;</span><span class="n">Key</span><span class="o">&gt;</span><span class="p">{</span><span class="n">P</span><span class="p">.</span><span class="n">key</span><span class="p">,</span> <span class="n">Q</span><span class="p">.</span><span class="n">key</span><span class="p">},</span> <span class="s">"edge range"</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">affected</span><span class="p">(</span><span class="mi">8</span><span class="p">,</span> <span class="mi">8</span><span class="p">,</span> <span class="mi">8</span><span class="p">).</span><span class="n">size</span><span class="p">()</span> <span class="o">==</span> <span class="mi">1</span><span class="p">,</span> <span class="s">"interior range"</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">affected</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">).</span><span class="n">size</span><span class="p">()</span> <span class="o">==</span> <span class="mi">8</span><span class="p">,</span> <span class="s">"corner range"</span><span class="p">);</span>
+    <span class="n">std</span><span class="o">::</span><span class="n">cout</span> <span class="o">&lt;&lt;</span> <span class="s">"tick 225: P=air, Q=stone, left face visible</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+    <span class="n">Batch</span> <span class="n">batch</span><span class="p">;</span>
+    <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">i</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">i</span> <span class="o">&lt;</span> <span class="mi">129</span><span class="p">;</span> <span class="o">++</span><span class="n">i</span><span class="p">)</span> <span class="n">batch</span><span class="p">.</span><span class="n">add</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">P</span><span class="p">.</span><span class="n">index</span><span class="p">);</span>
+    <span class="k">const</span> <span class="k">auto</span> <span class="n">delta</span> <span class="o">=</span> <span class="n">collect</span><span class="p">(</span><span class="n">w</span><span class="p">,</span> <span class="p">{</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">},</span> <span class="n">batch</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">delta</span><span class="p">.</span><span class="n">size</span><span class="p">()</span> <span class="o">==</span> <span class="mi">1</span><span class="p">,</span> <span class="s">"deduplicate P"</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">peer</span><span class="p">.</span><span class="n">apply</span><span class="p">(</span><span class="mi">6</span><span class="p">,</span> <span class="mi">100</span><span class="p">,</span> <span class="mi">101</span><span class="p">,</span> <span class="n">delta</span><span class="p">)</span> <span class="o">==</span> <span class="n">Result</span><span class="o">::</span><span class="n">Stale</span><span class="p">,</span> <span class="s">"old context"</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">peer</span><span class="p">.</span><span class="n">apply</span><span class="p">(</span><span class="mi">7</span><span class="p">,</span> <span class="mi">100</span><span class="p">,</span> <span class="mi">101</span><span class="p">,</span> <span class="n">delta</span><span class="p">)</span> <span class="o">==</span> <span class="n">Result</span><span class="o">::</span><span class="n">Applied</span><span class="p">,</span> <span class="s">"apply"</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">leftFace</span><span class="p">(</span><span class="n">peer</span><span class="p">.</span><span class="n">section</span><span class="p">.</span><span class="n">capture</span><span class="p">(),</span> <span class="n">b</span><span class="p">),</span> <span class="s">"remote face"</span><span class="p">);</span>
+    <span class="k">auto</span> <span class="n">bad</span> <span class="o">=</span> <span class="n">peer</span><span class="p">;</span>
+    <span class="k">const</span> <span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">Edit</span><span class="o">&gt;</span> <span class="n">broken</span> <span class="o">=</span> <span class="p">{</span>
+        <span class="p">{</span><span class="mi">0</span><span class="p">,</span> <span class="n">P</span><span class="p">.</span><span class="n">index</span><span class="p">,</span> <span class="n">Stone</span><span class="p">},</span> <span class="p">{</span><span class="mi">0</span><span class="p">,</span> <span class="n">Count</span><span class="p">,</span> <span class="n">Air</span><span class="p">}</span>
+    <span class="p">};</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">bad</span><span class="p">.</span><span class="n">apply</span><span class="p">(</span><span class="mi">7</span><span class="p">,</span> <span class="mi">101</span><span class="p">,</span> <span class="mi">102</span><span class="p">,</span> <span class="n">broken</span><span class="p">)</span> <span class="o">==</span> <span class="n">Result</span><span class="o">::</span><span class="n">NeedSnapshot</span><span class="p">,</span> <span class="s">"index"</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">bad</span><span class="p">.</span><span class="n">version</span> <span class="o">==</span> <span class="mi">101</span> <span class="o">&amp;&amp;</span> <span class="n">bad</span><span class="p">.</span><span class="n">section</span><span class="p">.</span><span class="n">get</span><span class="p">(</span><span class="n">P</span><span class="p">.</span><span class="n">index</span><span class="p">)</span> <span class="o">==</span> <span class="n">Air</span><span class="p">,</span> <span class="s">"partial write"</span><span class="p">);</span>
+
+    <span class="k">auto</span> <span class="n">unordered</span> <span class="o">=</span> <span class="n">peer</span><span class="p">;</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">unordered</span><span class="p">.</span><span class="n">apply</span><span class="p">(</span><span class="mi">7</span><span class="p">,</span> <span class="mi">101</span><span class="p">,</span> <span class="mi">102</span><span class="p">,</span> <span class="p">{</span> <span class="p">{</span><span class="mi">0</span><span class="p">,</span> <span class="mi">9</span><span class="p">,</span> <span class="n">Stone</span><span class="p">},</span> <span class="p">{</span><span class="mi">0</span><span class="p">,</span> <span class="mi">8</span><span class="p">,</span> <span class="n">Stone</span><span class="p">}</span> <span class="p">})</span>
+          <span class="o">==</span> <span class="n">Result</span><span class="o">::</span><span class="n">NeedSnapshot</span> <span class="o">&amp;&amp;</span> <span class="n">unordered</span><span class="p">.</span><span class="n">section</span><span class="p">.</span><span class="n">get</span><span class="p">(</span><span class="mi">9</span><span class="p">)</span> <span class="o">==</span> <span class="n">Air</span><span class="p">,</span>
+          <span class="s">"out-of-order indices"</span><span class="p">);</span>
+    <span class="k">auto</span> <span class="n">duplicate</span> <span class="o">=</span> <span class="n">peer</span><span class="p">;</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">duplicate</span><span class="p">.</span><span class="n">apply</span><span class="p">(</span><span class="mi">7</span><span class="p">,</span> <span class="mi">101</span><span class="p">,</span> <span class="mi">102</span><span class="p">,</span> <span class="p">{</span><span class="n">delta</span><span class="p">.</span><span class="n">front</span><span class="p">(),</span> <span class="n">delta</span><span class="p">.</span><span class="n">front</span><span class="p">()})</span>
+          <span class="o">==</span> <span class="n">Result</span><span class="o">::</span><span class="n">NeedSnapshot</span><span class="p">,</span> <span class="s">"duplicate wire position"</span><span class="p">);</span>
+    <span class="n">Slot</span> <span class="n">slot</span><span class="p">{</span><span class="nb">true</span><span class="p">,</span> <span class="p">{</span><span class="mi">1</span><span class="p">,</span> <span class="mi">9</span><span class="p">,</span> <span class="mi">41</span><span class="p">}};</span>
+    <span class="k">const</span> <span class="n">Stamp</span> <span class="n">opening</span> <span class="o">=</span> <span class="n">slot</span><span class="p">.</span><span class="n">current</span><span class="p">;</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">slot</span><span class="p">.</span><span class="n">deliver</span><span class="p">(</span><span class="n">opening</span><span class="p">,</span> <span class="nb">false</span><span class="p">)</span> <span class="o">&amp;&amp;</span> <span class="o">!</span><span class="n">slot</span><span class="p">.</span><span class="n">solid</span><span class="p">,</span> <span class="s">"opening"</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="o">!</span><span class="n">slot</span><span class="p">.</span><span class="n">accepts</span><span class="p">({</span><span class="mi">2</span><span class="p">,</span> <span class="mi">9</span><span class="p">,</span> <span class="mi">41</span><span class="p">})</span> <span class="o">&amp;&amp;</span> <span class="o">!</span><span class="n">slot</span><span class="p">.</span><span class="n">accepts</span><span class="p">({</span><span class="mi">1</span><span class="p">,</span> <span class="mi">8</span><span class="p">,</span> <span class="mi">41</span><span class="p">}),</span> <span class="s">"identity"</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">a</span><span class="p">.</span><span class="n">set</span><span class="p">(</span><span class="n">P</span><span class="p">.</span><span class="n">index</span><span class="p">,</span> <span class="n">Stone</span><span class="p">)</span> <span class="o">&amp;&amp;</span> <span class="o">!</span><span class="n">leftFace</span><span class="p">(</span><span class="n">a</span><span class="p">.</span><span class="n">capture</span><span class="p">(),</span> <span class="n">b</span><span class="p">),</span> <span class="s">"refill"</span><span class="p">);</span>
+    <span class="o">++</span><span class="n">slot</span><span class="p">.</span><span class="n">current</span><span class="p">.</span><span class="n">revision</span><span class="p">;</span>
+    <span class="n">check</span><span class="p">(</span><span class="o">!</span><span class="n">openMesh</span><span class="p">.</span><span class="n">current</span><span class="p">(</span><span class="n">w</span><span class="p">),</span> <span class="s">"stale mesh"</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="o">!</span><span class="n">slot</span><span class="p">.</span><span class="n">deliver</span><span class="p">(</span><span class="n">slot</span><span class="p">.</span><span class="n">current</span><span class="p">,</span> <span class="n">std</span><span class="o">::</span><span class="n">nullopt</span><span class="p">)</span> <span class="o">&amp;&amp;</span> <span class="n">slot</span><span class="p">.</span><span class="n">retry</span><span class="p">,</span> <span class="s">"build error"</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">slot</span><span class="p">.</span><span class="n">deliver</span><span class="p">(</span><span class="n">slot</span><span class="p">.</span><span class="n">current</span><span class="p">,</span> <span class="nb">true</span><span class="p">)</span> <span class="o">&amp;&amp;</span> <span class="o">!</span><span class="n">slot</span><span class="p">.</span><span class="n">retry</span><span class="p">,</span> <span class="s">"install 42"</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="o">!</span><span class="n">slot</span><span class="p">.</span><span class="n">deliver</span><span class="p">(</span><span class="n">opening</span><span class="p">,</span> <span class="nb">false</span><span class="p">)</span> <span class="o">&amp;&amp;</span> <span class="n">slot</span><span class="p">.</span><span class="n">solid</span> <span class="o">&amp;&amp;</span> <span class="n">slot</span><span class="p">.</span><span class="n">installed</span> <span class="o">==</span> <span class="mi">42</span><span class="p">,</span>
+          <span class="s">"late shape"</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="o">!</span><span class="n">a</span><span class="p">.</span><span class="n">set</span><span class="p">(</span><span class="n">P</span><span class="p">.</span><span class="n">index</span><span class="p">,</span> <span class="n">Stone</span><span class="p">),</span> <span class="s">"no-op"</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">a</span><span class="p">.</span><span class="n">set</span><span class="p">(</span><span class="n">P</span><span class="p">.</span><span class="n">index</span><span class="p">,</span> <span class="n">Air</span><span class="p">),</span> <span class="s">"reopen"</span><span class="p">);</span>
+    <span class="c1">// 故意漏掉补墙的 101 -&gt; 102，再交付重开窗的 102 -&gt; 103。</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">peer</span><span class="p">.</span><span class="n">apply</span><span class="p">(</span><span class="mi">7</span><span class="p">,</span> <span class="mi">102</span><span class="p">,</span> <span class="mi">103</span><span class="p">,</span> <span class="n">delta</span><span class="p">)</span> <span class="o">==</span> <span class="n">Result</span><span class="o">::</span><span class="n">NeedSnapshot</span><span class="p">,</span> <span class="s">"gap"</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">peer</span><span class="p">.</span><span class="n">version</span> <span class="o">==</span> <span class="mi">101</span> <span class="o">&amp;&amp;</span> <span class="n">peer</span><span class="p">.</span><span class="n">waiting</span><span class="p">,</span> <span class="s">"gap advanced version"</span><span class="p">);</span>
+    <span class="n">peer</span> <span class="o">=</span> <span class="n">Replica</span><span class="p">{</span><span class="mi">8</span><span class="p">,</span> <span class="mi">103</span><span class="p">,</span> <span class="n">a</span><span class="p">};</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">leftFace</span><span class="p">(</span><span class="n">peer</span><span class="p">.</span><span class="n">section</span><span class="p">.</span><span class="n">capture</span><span class="p">(),</span> <span class="n">b</span><span class="p">)</span> <span class="o">&amp;&amp;</span> <span class="o">!</span><span class="n">peer</span><span class="p">.</span><span class="n">waiting</span><span class="p">,</span> <span class="s">"resync"</span><span class="p">);</span>
+    <span class="n">std</span><span class="o">::</span><span class="n">cout</span> <span class="o">&lt;&lt;</span> <span class="s">"collision 41 rejected, replica restored at 103</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+    <span class="n">Batch</span> <span class="n">limit</span><span class="p">;</span>
+    <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">i</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">i</span> <span class="o">&lt;</span> <span class="mi">128</span><span class="p">;</span> <span class="o">++</span><span class="n">i</span><span class="p">)</span> <span class="n">limit</span><span class="p">.</span><span class="n">add</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">i</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="o">!</span><span class="n">limit</span><span class="p">.</span><span class="n">full</span> <span class="o">&amp;&amp;</span> <span class="n">limit</span><span class="p">.</span><span class="n">positions</span><span class="p">.</span><span class="n">size</span><span class="p">()</span> <span class="o">==</span> <span class="mi">128</span><span class="p">,</span> <span class="s">"128 changes"</span><span class="p">);</span>
+    <span class="n">limit</span><span class="p">.</span><span class="n">add</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">128</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">limit</span><span class="p">.</span><span class="n">full</span> <span class="o">&amp;&amp;</span> <span class="n">limit</span><span class="p">.</span><span class="n">positions</span><span class="p">.</span><span class="n">empty</span><span class="p">(),</span> <span class="s">"129 changes"</span><span class="p">);</span>
+    <span class="k">const</span> <span class="k">auto</span> <span class="n">inside</span> <span class="o">=</span> <span class="n">cutWindow</span><span class="p">(</span><span class="mi">2</span><span class="p">),</span> <span class="n">across</span> <span class="o">=</span> <span class="n">cutWindow</span><span class="p">(</span><span class="mi">10</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">inside</span><span class="p">.</span><span class="n">size</span><span class="p">()</span> <span class="o">==</span> <span class="mi">1</span> <span class="o">&amp;&amp;</span> <span class="n">inside</span><span class="p">.</span><span class="n">at</span><span class="p">({</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">}).</span><span class="n">full</span><span class="p">,</span> <span class="s">"inside"</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">across</span><span class="p">.</span><span class="n">size</span><span class="p">()</span> <span class="o">==</span> <span class="mi">2</span> <span class="o">&amp;&amp;</span> <span class="n">across</span><span class="p">.</span><span class="n">at</span><span class="p">({</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">}).</span><span class="n">positions</span><span class="p">.</span><span class="n">size</span><span class="p">()</span> <span class="o">==</span> <span class="mi">72</span> <span class="o">&amp;&amp;</span>
+          <span class="n">across</span><span class="p">.</span><span class="n">at</span><span class="p">({</span><span class="mi">1</span><span class="p">,</span> <span class="mi">0</span><span class="p">}).</span><span class="n">positions</span><span class="p">.</span><span class="n">size</span><span class="p">()</span> <span class="o">==</span> <span class="mi">72</span><span class="p">,</span> <span class="s">"across"</span><span class="p">);</span>
+    <span class="n">std</span><span class="o">::</span><span class="n">cout</span> <span class="o">&lt;&lt;</span> <span class="s">"12x12: snapshot vs 72 + 72</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+    <span class="n">verifyWindow</span><span class="p">(</span><span class="n">w</span><span class="p">);</span>
+    <span class="k">const</span> <span class="n">Section</span> <span class="n">opened</span> <span class="o">=</span> <span class="n">a</span><span class="p">;</span>
+    <span class="n">Section</span> <span class="n">closed</span> <span class="o">=</span> <span class="n">a</span><span class="p">;</span>
+    <span class="n">closed</span><span class="p">.</span><span class="n">set</span><span class="p">(</span><span class="n">P</span><span class="p">.</span><span class="n">index</span><span class="p">,</span> <span class="n">Stone</span><span class="p">);</span>
+    <span class="k">const</span> <span class="n">Key</span> <span class="n">k</span> <span class="o">=</span> <span class="n">P</span><span class="p">.</span><span class="n">key</span><span class="p">;</span>
+    <span class="k">for</span> <span class="p">(</span><span class="kt">bool</span> <span class="n">late</span> <span class="o">:</span> <span class="p">{</span><span class="nb">false</span><span class="p">,</span> <span class="nb">true</span><span class="p">})</span> <span class="p">{</span>
+        <span class="n">Saves</span> <span class="n">s</span><span class="p">;</span>
+        <span class="n">s</span><span class="p">.</span><span class="n">serial</span><span class="p">[</span><span class="n">k</span><span class="p">]</span> <span class="o">=</span> <span class="mi">6</span><span class="p">;</span>
+        <span class="k">auto</span> <span class="n">seven</span> <span class="o">=</span> <span class="n">s</span><span class="p">.</span><span class="n">submit</span><span class="p">(</span><span class="n">k</span><span class="p">,</span> <span class="n">opened</span><span class="p">);</span>
+        <span class="k">auto</span> <span class="n">eight</span> <span class="o">=</span> <span class="n">s</span><span class="p">.</span><span class="n">submit</span><span class="p">(</span><span class="n">k</span><span class="p">,</span> <span class="n">closed</span><span class="p">);</span>
+        <span class="n">s</span><span class="p">.</span><span class="n">finish</span><span class="p">(</span><span class="n">eight</span><span class="p">);</span>
+        <span class="k">if</span> <span class="p">(</span><span class="n">late</span><span class="p">)</span> <span class="n">check</span><span class="p">(</span><span class="n">s</span><span class="p">.</span><span class="n">drain</span><span class="p">(</span><span class="n">k</span><span class="p">),</span> <span class="s">"early write 8"</span><span class="p">);</span>
+        <span class="n">s</span><span class="p">.</span><span class="n">finish</span><span class="p">(</span><span class="n">seven</span><span class="p">);</span>
+        <span class="n">check</span><span class="p">(</span><span class="n">s</span><span class="p">.</span><span class="n">read</span><span class="p">(</span><span class="n">k</span><span class="p">)</span> <span class="o">==</span> <span class="n">encode</span><span class="p">(</span><span class="n">closed</span><span class="p">.</span><span class="n">capture</span><span class="p">()),</span> <span class="s">"read newest"</span><span class="p">);</span>
+        <span class="k">if</span> <span class="p">(</span><span class="o">!</span><span class="n">late</span><span class="p">)</span> <span class="p">{</span>
+            <span class="n">check</span><span class="p">(</span><span class="n">s</span><span class="p">.</span><span class="n">pending</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">k</span><span class="p">).</span><span class="n">waiters</span> <span class="o">==</span> <span class="mi">2</span><span class="p">,</span> <span class="s">"lost waiter"</span><span class="p">);</span>
+            <span class="n">check</span><span class="p">(</span><span class="o">!</span><span class="n">s</span><span class="p">.</span><span class="n">drain</span><span class="p">(</span><span class="n">k</span><span class="p">,</span> <span class="nb">false</span><span class="p">)</span> <span class="o">&amp;&amp;</span> <span class="n">s</span><span class="p">.</span><span class="n">pending</span><span class="p">.</span><span class="n">count</span><span class="p">(</span><span class="n">k</span><span class="p">),</span> <span class="s">"retry"</span><span class="p">);</span>
+        <span class="p">}</span>
+        <span class="n">check</span><span class="p">(</span><span class="n">s</span><span class="p">.</span><span class="n">drain</span><span class="p">(</span><span class="n">k</span><span class="p">)</span> <span class="o">&amp;&amp;</span> <span class="n">s</span><span class="p">.</span><span class="n">retired</span> <span class="o">==</span> <span class="mi">2</span> <span class="o">&amp;&amp;</span> <span class="n">s</span><span class="p">.</span><span class="n">disk</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">k</span><span class="p">).</span><span class="n">version</span> <span class="o">==</span> <span class="mi">8</span> <span class="o">&amp;&amp;</span>
+              <span class="n">s</span><span class="p">.</span><span class="n">read</span><span class="p">(</span><span class="n">k</span><span class="p">)</span> <span class="o">==</span> <span class="n">encode</span><span class="p">(</span><span class="n">closed</span><span class="p">.</span><span class="n">capture</span><span class="p">()),</span> <span class="s">"late write"</span><span class="p">);</span>
+    <span class="p">}</span>
+    <span class="n">Saves</span> <span class="n">s</span><span class="p">;</span>
+    <span class="n">s</span><span class="p">.</span><span class="n">finish</span><span class="p">(</span><span class="n">s</span><span class="p">.</span><span class="n">submit</span><span class="p">(</span><span class="n">k</span><span class="p">,</span> <span class="n">closed</span><span class="p">));</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">s</span><span class="p">.</span><span class="n">drain</span><span class="p">(</span><span class="n">k</span><span class="p">),</span> <span class="s">"seed region"</span><span class="p">);</span>
+    <span class="k">auto</span> <span class="n">older</span> <span class="o">=</span> <span class="n">s</span><span class="p">.</span><span class="n">submit</span><span class="p">(</span><span class="n">k</span><span class="p">,</span> <span class="n">closed</span><span class="p">);</span>
+    <span class="k">auto</span> <span class="n">latest</span> <span class="o">=</span> <span class="n">s</span><span class="p">.</span><span class="n">submit</span><span class="p">(</span><span class="n">k</span><span class="p">,</span> <span class="n">opened</span><span class="p">);</span>
+    <span class="n">s</span><span class="p">.</span><span class="n">finish</span><span class="p">(</span><span class="n">older</span><span class="p">,</span> <span class="nb">false</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">s</span><span class="p">.</span><span class="n">failures</span> <span class="o">==</span> <span class="mi">1</span> <span class="o">&amp;&amp;</span> <span class="n">s</span><span class="p">.</span><span class="n">read</span><span class="p">(</span><span class="n">k</span><span class="p">)</span> <span class="o">==</span> <span class="n">encode</span><span class="p">(</span><span class="n">opened</span><span class="p">.</span><span class="n">capture</span><span class="p">())</span> <span class="o">&amp;&amp;</span>
+          <span class="n">s</span><span class="p">.</span><span class="n">disk</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">k</span><span class="p">).</span><span class="n">bytes</span> <span class="o">==</span> <span class="n">encode</span><span class="p">(</span><span class="n">closed</span><span class="p">.</span><span class="n">capture</span><span class="p">()),</span> <span class="s">"pending read"</span><span class="p">);</span>
+    <span class="n">s</span><span class="p">.</span><span class="n">finish</span><span class="p">(</span><span class="n">latest</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">s</span><span class="p">.</span><span class="n">drain</span><span class="p">(</span><span class="n">k</span><span class="p">)</span> <span class="o">&amp;&amp;</span> <span class="n">s</span><span class="p">.</span><span class="n">disk</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">k</span><span class="p">).</span><span class="n">bytes</span> <span class="o">==</span> <span class="n">encode</span><span class="p">(</span><span class="n">opened</span><span class="p">.</span><span class="n">capture</span><span class="p">()),</span> <span class="s">"flush"</span><span class="p">);</span>
+    <span class="n">std</span><span class="o">::</span><span class="n">cout</span> <span class="o">&lt;&lt;</span> <span class="s">"save 8 wins both orders, pending read differs from disk</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+    <span class="n">saveWall</span><span class="p">(</span><span class="n">w</span><span class="p">,</span> <span class="n">dir</span><span class="p">);</span>
+    <span class="n">std</span><span class="o">::</span><span class="n">cout</span> <span class="o">&lt;&lt;</span> <span class="s">"saved</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span> <span class="nf">main</span><span class="p">(</span><span class="kt">int</span> <span class="n">argc</span><span class="p">,</span> <span class="kt">char</span><span class="o">*</span> <span class="n">argv</span><span class="p">[])</span> <span class="p">{</span>
+    <span class="k">try</span> <span class="p">{</span>
+        <span class="k">if</span> <span class="p">(</span><span class="n">argc</span> <span class="o">!=</span> <span class="mi">3</span><span class="p">)</span> <span class="k">throw</span> <span class="n">std</span><span class="o">::</span><span class="n">runtime_error</span><span class="p">(</span><span class="s">"window save|load directory"</span><span class="p">);</span>
+        <span class="k">const</span> <span class="n">std</span><span class="o">::</span><span class="n">string</span> <span class="n">mode</span> <span class="o">=</span> <span class="n">argv</span><span class="p">[</span><span class="mi">1</span><span class="p">];</span>
+        <span class="k">if</span> <span class="p">(</span><span class="n">mode</span> <span class="o">==</span> <span class="s">"save"</span><span class="p">)</span> <span class="n">experiment</span><span class="p">(</span><span class="n">argv</span><span class="p">[</span><span class="mi">2</span><span class="p">]);</span>
+        <span class="k">else</span> <span class="k">if</span> <span class="p">(</span><span class="n">mode</span> <span class="o">==</span> <span class="s">"load"</span><span class="p">)</span> <span class="p">{</span>
+            <span class="n">verifyWindow</span><span class="p">(</span><span class="n">loadWall</span><span class="p">(</span><span class="n">argv</span><span class="p">[</span><span class="mi">2</span><span class="p">]));</span>
+            <span class="n">std</span><span class="o">::</span><span class="n">cout</span> <span class="o">&lt;&lt;</span> <span class="s">"loaded: 8192 cells checked</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+        <span class="p">}</span> <span class="k">else</span> <span class="k">throw</span> <span class="n">std</span><span class="o">::</span><span class="n">runtime_error</span><span class="p">(</span><span class="s">"expected save or load"</span><span class="p">);</span>
+        <span class="k">return</span> <span class="mi">0</span><span class="p">;</span>
+    <span class="p">}</span> <span class="k">catch</span> <span class="p">(</span><span class="k">const</span> <span class="n">std</span><span class="o">::</span><span class="n">exception</span><span class="o">&amp;</span> <span class="n">e</span><span class="p">)</span> <span class="p">{</span>
+        <span class="n">std</span><span class="o">::</span><span class="n">cerr</span> <span class="o">&lt;&lt;</span> <span class="n">e</span><span class="p">.</span><span class="n">what</span><span class="p">()</span> <span class="o">&lt;&lt;</span> <span class="sc">'\n'</span><span class="p">;</span>
+        <span class="k">return</span> <span class="mi">1</span><span class="p">;</span>
+    <span class="p">}</span>
+<span class="p">}</span>
+</code></pre></div></div>
+
+<h3 id="82-编译与跨进程读档">8.2 编译与跨进程读档</h3>
+
+<p>把本文的 Markdown 原稿复制到一个新目录，用 Visual Studio 的 x64 开发者 PowerShell 进入该目录。下列命令提取 13 段代码。已有 <code class="language-plaintext highlighter-rouge">window.cpp</code> 时跳过提取，直接编译。</p>
+
+<div class="language-powershell highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="nv">$post</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'.\2026-12-16-Block-World-Architecture.md'</span><span class="w">
+</span><span class="nv">$md</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Get-Content</span><span class="w"> </span><span class="nt">-LiteralPath</span><span class="w"> </span><span class="nv">$post</span><span class="w"> </span><span class="nt">-Raw</span><span class="w"> </span><span class="nt">-Encoding</span><span class="w"> </span><span class="nx">UTF8</span><span class="w">
+</span><span class="nv">$blocks</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="n">regex</span><span class="p">]::</span><span class="n">Matches</span><span class="p">(</span><span class="nv">$md</span><span class="p">,</span><span class="w"> </span><span class="s1">'(?ms)^\x60{3}cpp\r?\n(.*?)^\x60{3}\r?$'</span><span class="p">)</span><span class="w">
+</span><span class="kr">if</span><span class="w"> </span><span class="p">(</span><span class="nv">$blocks</span><span class="o">.</span><span class="nf">Count</span><span class="w"> </span><span class="o">-ne</span><span class="w"> </span><span class="mi">13</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="kr">throw</span><span class="w"> </span><span class="s1">'expected 13 C++ blocks'</span><span class="w"> </span><span class="p">}</span><span class="w">
+</span><span class="nv">$cpp</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">(</span><span class="nv">$blocks</span><span class="w"> </span><span class="o">|</span><span class="w"> </span><span class="n">ForEach-Object</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="bp">$_</span><span class="o">.</span><span class="n">Groups</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="nf">Value</span><span class="w"> </span><span class="p">})</span><span class="w"> </span><span class="o">-join</span><span class="w"> </span><span class="s2">"</span><span class="se">`n</span><span class="s2">"</span><span class="w">
+</span><span class="nv">$cpp</span><span class="w"> </span><span class="o">|</span><span class="w"> </span><span class="n">Out-File</span><span class="w"> </span><span class="nt">-FilePath</span><span class="w"> </span><span class="s1">'.\window.cpp'</span><span class="w"> </span><span class="nt">-Encoding</span><span class="w"> </span><span class="nx">utf8</span><span class="w"> </span><span class="nt">-NoClobber</span><span class="w"> </span><span class="nt">-NoNewline</span><span class="w">
+</span></code></pre></div></div>
+
+<p>每次使用新目录，第二次启动程序只读第一次留下的文件。</p>
+
+<div class="language-powershell highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="n">cl.exe</span><span class="w"> </span><span class="nx">/nologo</span><span class="w"> </span><span class="nx">/std:c</span><span class="o">++</span><span class="nx">17</span><span class="w"> </span><span class="nx">/EHsc</span><span class="w"> </span><span class="nx">/W4</span><span class="w"> </span><span class="nx">/WX</span><span class="w"> </span><span class="nx">/utf-8</span><span class="w"> </span><span class="nx">window.cpp</span><span class="w">
+</span><span class="kr">if</span><span class="w"> </span><span class="p">(</span><span class="nv">$LASTEXITCODE</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="kr">throw</span><span class="w"> </span><span class="s1">'compile failed'</span><span class="w"> </span><span class="p">}</span><span class="w">
+</span><span class="nv">$dir</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'window-'</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="p">[</span><span class="n">guid</span><span class="p">]::</span><span class="n">NewGuid</span><span class="p">()</span><span class="o">.</span><span class="nf">ToString</span><span class="p">(</span><span class="s1">'N'</span><span class="p">)</span><span class="w">
+</span><span class="o">.</span><span class="n">\window.exe</span><span class="w"> </span><span class="nx">save</span><span class="w"> </span><span class="nv">$dir</span><span class="w">
+</span><span class="kr">if</span><span class="w"> </span><span class="p">(</span><span class="nv">$LASTEXITCODE</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="kr">throw</span><span class="w"> </span><span class="s1">'save failed'</span><span class="w"> </span><span class="p">}</span><span class="w">
+</span><span class="o">.</span><span class="n">\window.exe</span><span class="w"> </span><span class="nx">load</span><span class="w"> </span><span class="nv">$dir</span><span class="w">
+</span><span class="kr">if</span><span class="w"> </span><span class="p">(</span><span class="nv">$LASTEXITCODE</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="kr">throw</span><span class="w"> </span><span class="s1">'load failed'</span><span class="w"> </span><span class="p">}</span><span class="w">
+</span></code></pre></div></div>
+
+<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>tick 225: P=air, Q=stone, left face visible
+collision 41 rejected, replica restored at 103
+12x12: snapshot vs 72 + 72
+save 8 wins both orders, pending read differs from disk
+saved
+loaded: 8192 cells checked
+</code></pre></div></div>
+
+<p>最后一次启动会检查两个段的全部 8,192 格。再执行 <code class="language-plaintext highlighter-rouge">.\window.exe save $dir</code>，程序应拒绝覆盖已有目录。另复制一份测试目录，把其中的 <code class="language-plaintext highlighter-rouge">wall.txt</code> 截到一半再加载，预期报告 <code class="language-plaintext highlighter-rouge">bad cell</code>。只检查 P 读回空气会漏掉整面墙丢失的错误。</p>
+
+<h3 id="83-延迟测量与排障清单">8.3 延迟测量与排障清单</h3>
+
+<p>在实际游戏中固定设备、构建、地图、光源、相机和移动路线。先单人后多人，把挖掘点从内部移到边界，再让 B 晚到。冷启动和预热后连续拆建分开采集。发起端从发送完成请求开始，用同一时钟分别记录回执到达、首次看到正确窗沿、物理查询首次穿窗的时间。报告中位数、第 95 百分位和超时数。跨机器通过标识关联，避免直接相减未校时的时间戳。</p>
+
+<p>为任务记录 <code class="language-plaintext highlighter-rouge">queued / started / finished / installed</code> 四个时刻，再补首个绘制帧。每条日志带上世界代次、区块、段、请求号、读取的邻区版本。可按 <code class="language-plaintext highlighter-rouge">ApplySendView</code>、<code class="language-plaintext highlighter-rouge">AuthorityTick</code>、<code class="language-plaintext highlighter-rouge">ApplyDelta</code>、<code class="language-plaintext highlighter-rouge">Mesh.Upload</code>、<code class="language-plaintext highlighter-rouge">StartBuilds</code> 和 <code class="language-plaintext highlighter-rouge">CompleteBuild</code> 查找采集区间。将复制与存档日志导出到当前目录后，用 PowerShell 筛出第一次失败。</p>
+
+<div class="language-powershell highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="nv">$patterns</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">@(</span><span class="s1">'operation=Edit'</span><span class="p">,</span><span class="w"> </span><span class="s1">'snapshot/enqueue failed'</span><span class="p">,</span><span class="w"> </span><span class="s1">'Encode 失败'</span><span class="p">,</span><span class="w">
+              </span><span class="s1">'写区块'</span><span class="p">,</span><span class="w"> </span><span class="s1">'persistence synchronization failed'</span><span class="p">)</span><span class="w">
+</span><span class="n">Select-String</span><span class="w"> </span><span class="nt">-LiteralPath</span><span class="w"> </span><span class="s1">'.\server.log'</span><span class="w"> </span><span class="nt">-Encoding</span><span class="w"> </span><span class="nx">UTF8</span><span class="w"> </span><span class="nt">-SimpleMatch</span><span class="w"> </span><span class="nt">-Pattern</span><span class="w"> </span><span class="nv">$patterns</span><span class="w">
+</span></code></pre></div></div>
+
+<table>
+  <thead>
+    <tr>
+      <th>症状</th>
+      <th>第一个检查点</th>
+      <th>下一步</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>成功回执到了，墙还在</td>
+      <td>对应的是开始还是完成</td>
+      <td>查权威步号、序号、是否真的写入 P</td>
+    </tr>
+    <tr>
+      <td>房主已开窗，远端仍是墙</td>
+      <td>远端 A 的 P 是否为空气</td>
+      <td>石头查上下文和基线，空气查网格交付</td>
+    </tr>
+    <tr>
+      <td>窗沿缺了一面</td>
+      <td>B 的构建读取了哪版 A</td>
+      <td>先看邻区安装与标脏，再看 Q 的索引范围</td>
+    </tr>
+    <tr>
+      <td>有窗仍暗</td>
+      <td>墙后第一格的光值</td>
+      <td>先查传播，再查上传和材质</td>
+    </tr>
+    <tr>
+      <td>选取射线通过，物理查询被挡</td>
+      <td>已安装的碰撞版本</td>
+      <td>核对形状、临时地面、任务是否过期</td>
+    </tr>
+    <tr>
+      <td>折返有窗，重启没窗</td>
+      <td>归档身份和上一次读取来源</td>
+      <td>查编码、最后写入版本、刷新结果和读档错误</td>
+    </tr>
+  </tbody>
+</table>
+
+<p><strong>开窗验收</strong></p>
+
+<ul>
+  <li>□ 让 B 晚到，保持相机不动，最终两端都能看到 Q 的左面。</li>
+  <li>□ 补回 P 后再交付开窗时的旧任务，检查图元和物理查询都没有退回旧状态。</li>
+  <li>□ 人为丢失一个版本，确认远端能恢复，坏包首项没有留在世界里。</li>
+  <li>□ 再次开窗，等待权威端保存并退出进程，重开同一地图检查 P、Q 和周围整面墙。</li>
+</ul>
+
+<p>要继续查 Q 的那张面在缓冲里占哪一段，见<a href="/2026/12/16/terrain-mesh-batching/">方块地形合批与局部重建</a>。</p>

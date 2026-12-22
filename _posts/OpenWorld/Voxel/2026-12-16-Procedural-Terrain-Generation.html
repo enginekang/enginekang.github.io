@@ -16,70 +16,85 @@ tags:
   - "地形"
   - "噪声"
 ---
-<p>一棵树长在区块的最后一列，树冠越过边界，投在隔壁的山坡上。把种子抄下来，再开一张地图。山坡还在，树却换了位置。换一套配置，连山的轮廓也变了。</p>
+<p>沿着山坡走到区块边缘。脚下最后一格是泥土，隔壁低了一格，头顶却连着同一片树冠。重开一张同种子的地图，怎样判断山坡有没有变，树又是在哪一步长出来的？</p>
 
-<p>要复现这棵树，可以把问题拆成三个能观察的结果。<strong>脚下这列石头怎么长出来，最上面一格为什么是草皮，哪次生态任务把树放了上去？</strong> 三个结果各自用到的输入不同，单凭一个种子很难定位差异。</p>
+<p>先在同一个坐标停三次。<strong>地形填充后读到石头，地表覆盖后读到草皮，树干落地后又读到泥土。</strong> 只看最后的泥土，很容易把一棵种成功的树当成一次失败的覆土。</p>
+
+<p>下面沿一套普通地形的生成顺序推导，也对照两种不同的群系算法。阶段、阈值与分支来自 2026 年 12 月核对的实现。把文中 <code class="language-plaintext highlighter-rouge">cpp</code> 代码块顺序合成 <code class="language-plaintext highlighter-rouge">terrain.cpp</code>，可用 C++17 生成相邻区块，反转访问次序，逐格比较结果。实验使用可手算的斜坡和独立的噪声函数，固定液面和树形，便于隔离变量。第 7 章给出运行命令。</p>
 
 <p><strong>目录</strong></p>
 
 <!-- toc:begin -->
 <ul>
-  <li><a href="#1-同一种子重进地图先区分读档与首次生成">1. 同一种子重进地图，先区分读档与首次生成</a>
+  <li><a href="#1-边界树的生成记录">1. 边界树的生成记录</a>
     <ul>
-      <li><a href="#11-用相邻两列方块固定复现条件">1.1 用相邻两列方块固定复现条件</a></li>
-      <li><a href="#12-已有区块如何跳过做完的生成阶段">1.2 已有区块如何跳过做完的生成阶段</a></li>
+      <li><a href="#11-山坡上的两列方块">1.1 山坡上的两列方块</a></li>
+      <li><a href="#12-首次生成与存档恢复">1.2 首次生成与存档恢复</a></li>
     </ul>
   </li>
-  <li><a href="#2-一张地图究竟运行哪套生成器">2. 一张地图究竟运行哪套生成器</a>
+  <li><a href="#2-生成管线与种子">2. 生成管线与种子</a>
     <ul>
-      <li><a href="#21-旧业务如何在两条地形路径间切换">2.1 旧业务如何在两条地形路径间切换</a></li>
-      <li><a href="#22-为什么平地也会执行噪声阶段">2.2 为什么平地也会执行噪声阶段</a></li>
-      <li><a href="#23-噪声采样器和生态任务分别何时读取种子">2.3 噪声采样器和生态任务分别何时读取种子</a></li>
+      <li><a href="#21-阶段列表与构建器">2.1 阶段列表与构建器</a></li>
+      <li><a href="#22-采样器和生态任务的初始化">2.2 采样器和生态任务的初始化</a></li>
+      <li><a href="#23-平地与空世界对照">2.3 平地与空世界对照</a></li>
     </ul>
   </li>
-  <li><a href="#3-群系怎样影响山形和地表">3. 群系怎样影响山形和地表</a>
+  <li><a href="#3-群系与地形塑形">3. 群系与地形塑形</a>
     <ul>
-      <li><a href="#31-旧路径从群系编号混合邻域高度">3.1 旧路径从群系编号混合邻域高度</a></li>
-      <li><a href="#32-新路径用六维气候选群系用样条塑形">3.2 新路径用六维气候选群系，用样条塑形</a></li>
+      <li><a href="#31-邻域高度混合">3.1 邻域高度混合</a></li>
+      <li><a href="#32-六维气候与样条">3.2 六维气候与样条</a></li>
+      <li><a href="#33-可重复的密度采样器">3.3 可重复的密度采样器</a></li>
     </ul>
   </li>
-  <li><a href="#4-从八个密度样本算出区块边缘的一格">4. 从八个密度样本算出区块边缘的一格</a>
+  <li><a href="#4-共享切面与逐格插值">4. 共享切面与逐格插值</a>
     <ul>
-      <li><a href="#41-地形偏移起伏和混合噪声如何决定密度">4.1 地形偏移、起伏和混合噪声如何决定密度</a></li>
-      <li><a href="#42-手算一次三线性插值核对两侧共享的采样面">4.2 手算一次三线性插值，核对两侧共享的采样面</a></li>
+      <li><a href="#41-网格间距与双切面缓存">4.1 网格间距与双切面缓存</a></li>
+      <li><a href="#42-边界两侧的八个角点">4.2 边界两侧的八个角点</a></li>
+      <li><a href="#43-整列填充与接缝检测">4.3 整列填充与接缝检测</a></li>
     </ul>
   </li>
-  <li><a href="#5-密度如何变成石头水草皮与洞穴">5. 密度如何变成石头、水、草皮与洞穴</a>
+  <li><a href="#5-从岩石到地表">5. 从岩石到地表</a>
     <ul>
-      <li><a href="#51-含水层如何决定留空填水或保留岩壁">5.1 含水层如何决定留空、填水或保留岩壁</a></li>
-      <li><a href="#52-地表覆盖和洞穴雕刻各在哪一步生效">5.2 地表覆盖和洞穴雕刻各在哪一步生效</a></li>
+      <li><a href="#51-密度压缩与含水层">5.1 密度压缩与含水层</a></li>
+      <li><a href="#52-覆土积水与基岩">5.2 覆土、积水与基岩</a></li>
+      <li><a href="#53-洞穴与生成顺序">5.3 洞穴与生成顺序</a></li>
     </ul>
   </li>
-  <li><a href="#6-跨区块的树冠为什么要等邻居">6. 跨区块的树冠为什么要等邻居</a>
+  <li><a href="#6-跨区块的生态摆放">6. 跨区块的生态摆放</a>
     <ul>
-      <li><a href="#61-生态阶段的两圈邻居分别要完成什么">6.1 生态阶段的两圈邻居分别要完成什么</a></li>
-      <li><a href="#62-四个摆放起点怎样去重并初始化随机序列">6.2 四个摆放起点怎样去重并初始化随机序列</a></li>
-      <li><a href="#63-从光照任务结束到区块进入世界">6.3 从光照任务结束到区块进入世界</a></li>
+      <li><a href="#61-两圈依赖与四个起点">6.1 两圈依赖与四个起点</a></li>
+      <li><a href="#62-随机流与树冠所有权">6.2 随机流与树冠所有权</a></li>
+      <li><a href="#63-生成提交与读档保护">6.3 生成提交与读档保护</a></li>
     </ul>
   </li>
-  <li><a href="#7-用对照实验定位第一处地形差异">7. 用对照实验定位第一处地形差异</a>
+  <li><a href="#7-地形复现与差异定位">7. 地形复现与差异定位</a>
     <ul>
-      <li><a href="#71-复验阶段列表边界插值和邻域计数">7.1 复验阶段列表、边界插值和邻域计数</a></li>
-      <li><a href="#72-换种子换接近方向重开存档分别查什么">7.2 换种子、换接近方向、重开存档分别查什么</a>
+      <li><a href="#71-两种到达顺序的对照">7.1 两种到达顺序的对照</a></li>
+      <li><a href="#72-编译运行与参数速查">7.2 编译、运行与参数速查</a></li>
+      <li><a href="#73-从第一处差异排查">7.3 从第一处差异排查</a>
 <!-- toc:end --></li>
     </ul>
   </li>
 </ul>
 
-<h2 id="1-同一种子重进地图先区分读档与首次生成">1. 同一种子重进地图，先区分读档与首次生成</h2>
+<h2 id="1-边界树的生成记录">1. 边界树的生成记录</h2>
 
-<p>先记录两列方块，再决定要不要查噪声。假设左边的区块 A 已经随存档保存，右边的 B 是第一次生成。即使它们共享一个世界种子，两边也能保留不同时间生成的地形。</p>
+<style>
+.post-container :is(p,li,td) code { white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 767px) {
+  .post-container .table-responsive > .table > :is(thead,tbody) > tr > :is(th,td) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: 14px;
+    padding: 6px;
+    min-width: 4em;
+  }
+}
+</style>
 
-<p>本文依据 2026 年 12 月 16 日核对的迷你世界代码。主线跟踪 <code class="language-plaintext highlighter-rouge">VoxelWorld</code> 使用的 <code class="language-plaintext highlighter-rouge">MiniBlock2</code> 默认普通地形，另用 <code class="language-plaintext highlighter-rouge">SandboxGame</code> 和 <code class="language-plaintext highlighter-rouge">MiniBlock</code> 对照新旧算法。文中的树、坐标与密度值用于推演，实际植被取决于生态配置。源码位置以 <code class="language-plaintext highlighter-rouge">Source</code> 为起点，省略了能从文件名和模块名定位的目录。</p>
+<h3 id="11-山坡上的两列方块">1.1 山坡上的两列方块</h3>
 
-<h3 id="11-用相邻两列方块固定复现条件">1.1 用相邻两列方块固定复现条件</h3>
-
-<p>一个区块在水平方向覆盖 16 × 16 格。沿 <code class="language-plaintext highlighter-rouge">z = 9</code> 截开山坡，选 <code class="language-plaintext highlighter-rouge">P = (15, 67, 9)</code> 和 <code class="language-plaintext highlighter-rouge">Q = (16, 67, 9)</code>。两点只差一格，P 在 A 的最后一列，Q 在 B 的第一列。假设 P 是树干下面的土，Q 的地面低一格。</p>
+<p>沿 <code class="language-plaintext highlighter-rouge">z = 9</code> 剖开山坡。区块 A 覆盖 <code class="language-plaintext highlighter-rouge">x = 0～15</code>，B 覆盖 <code class="language-plaintext highlighter-rouge">x = 16～31</code>。选取同一高度的两格 <code class="language-plaintext highlighter-rouge">P = (15,67,9)</code> 和 <code class="language-plaintext highlighter-rouge">Q = (16,67,9)</code>。这张图里，树根在 P 上方，Q 是空气，Q 下方一格才是地面。</p>
 
 <figure style="max-width:600px;margin:1.5em auto">
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 277" width="100%" role="img" aria-label="沿固定的 Z 列观察山坡。树干位于区块 A 的最后一列 X 等于 15，右侧树冠伸入区块 B。P 和 Q 在边界两侧。">
@@ -106,277 +121,322 @@ tags:
 </svg>
 </figure>
 
-<p>先把同一条剖面在三个时刻保存下来。裸地阶段比较石头与空隙的分界，覆盖地表后比较暴露的顶层和填充层，生态阶段结束后再比较树干与树冠。若两个世界直到第三次比较才有差异，改动山体的噪声参数很难解释这棵树去了哪里。</p>
+<p>记录这两格时，多记一列树冠所在的位置。没有这第三个探针，整棵树只长了一半也会通过检查。</p>
 
-<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>归档中的世界配置 → 选择生成器与阶段列表
-                       ↓
-区块坐标 → 尝试读档 → 恢复已完成的阶段，或从空白区块起步
-                       ↓
-               群系 → 密度与方块 → 地表覆盖
-                       ↓
-               生态摆放 → 光照 → 排队装入世界
+<table>
+  <thead>
+    <tr>
+      <th>读取时刻</th>
+      <th>P</th>
+      <th>Q</th>
+      <th><code class="language-plaintext highlighter-rouge">(16,71,9)</code></th>
+      <th>这个结果可以检验什么</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>裸地填完</td>
+      <td>石头</td>
+      <td>空气</td>
+      <td>空气</td>
+      <td>岩石和空隙的分界</td>
+    </tr>
+    <tr>
+      <td>覆土完成</td>
+      <td>草皮</td>
+      <td>空气</td>
+      <td>空气</td>
+      <td>列扫描有没有识别干燥表面</td>
+    </tr>
+    <tr>
+      <td>生态写入完成</td>
+      <td>泥土</td>
+      <td>空气</td>
+      <td>树叶</td>
+      <td>树干改土、树冠跨界</td>
+    </tr>
+    <tr>
+      <td>玩家砍树后重新读档</td>
+      <td>保留泥土</td>
+      <td>空气</td>
+      <td>空气</td>
+      <td>已完成的摆放是否被重复执行</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>山形由连续的密度值决定，方块却只有有限的几种状态。正好落在零附近的一格，轻微浮点差异就可能改变石头、水或空气的选择。调试时保留离散化前的值。只保存地表高度，既看不到水下岩壁，也无法区分同一高度上的草和土。</p>
+
+<h3 id="12-首次生成与存档恢复">1.2 首次生成与存档恢复</h3>
+
+<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>┌─ 权威世界 ──────────────────────────────────────────┐
+│ 归档配置 → 装配阶段列表与构建器                     │
+│ 坐标请求 → 复用已有任务 → 查询归档                   │
+│                            ├─ 已有进度 → 恢复已完成阶段
+│                            ├─ 无记录   → 从初始区块开始
+│                            └─ 读取异常 → 单独报告与处理
+└───────────────────────┬────────────────────────────┘
+                        ↓ 仅执行尚需生成的阶段
+┌─ 普通地形 · 后台 ──────────────────────────────────┐
+│ 群系 → 密度与材料 → 地表覆盖 → 生态摆放 → 光照     │
+│                     ↑ 等周围地形达到所需阶段       │
+└───────────────────────┬────────────────────────────┘
+                        ↓ 冻结生成结果
+  主线程安装 → 物理与流体后处理 → 本地网格 / 远端副本
 </code></pre></div></div>
 
-<p>这条主线对应默认 Normal 配置。世界创建时选定生成规则，接下来每次区块请求只执行尚需完成的工作。</p>
+<p>同一坐标用一份阶段记录。第二位观察者请求 A 时先查已发出的任务。缺少结果就沿父阶段回溯，直到第零阶段安排读取。只有任务完成、区块有效、保存的阶段编号不小于所求编号三项都成立，才走该阶段的恢复回调。恢复时还要重建运行期关系，不能把所有回调一起跳过。</p>
 
-<h3 id="12-已有区块如何跳过做完的生成阶段">1.2 已有区块如何跳过做完的生成阶段</h3>
+<p>完整存档保留砍树后的结果。只完成地表的区块可从生态阶段继续。没有存档时才适合比较两套新规则。如果 A 读到旧地表，B 恰好首次生成，即使随机输入相同也可能有明显接缝。保留一份砍过树的存档专测恢复，另用两个全新目录做种子对照。</p>
 
-<p><code class="language-plaintext highlighter-rouge">MiniBlock2/World/ChunkHolder.cpp:44 GetOrSchedulePassChunk</code> 管理一个坐标各阶段的任务。两个观察者同时需要 A 时，后来的请求能拿到已经在执行的任务。若还没有结果，<code class="language-plaintext highlighter-rouge">MiniBlock2/ChunkGen/ChunkGenModule.cpp:249 Schedule</code> 会先向前追到所需的上一个阶段，直到第零阶段安排读档。</p>
+<p>参考读取路径把普通读取失败记为错误后从空块生成，校验损坏则进入致命错误处理。对于需要保留玩家作品的世界，建议隔离读取失败的坐标，修复或恢复副本后再开放写入。日志要明确区分无记录、读取失败和校验失败。</p>
 
-<p>读档有四种值得分开的结果。</p>
+<h2 id="2-生成管线与种子">2. 生成管线与种子</h2>
+
+<h3 id="21-阶段列表与构建器">2.1 阶段列表与构建器</h3>
+
+<p>先看两个独立选择。调度器决定“什么时候轮到地形”，构建器决定“这次写什么”。以三种归档模式为例，首尾都有初始化和收尾，中间阶段如下。</p>
 
 <table>
   <thead>
     <tr>
-      <th>在区块 A 读到什么</th>
-      <th>接下来发生什么</th>
-      <th>对树的影响</th>
+      <th>模式</th>
+      <th>中间阶段</th>
+      <th>填充工作</th>
     </tr>
   </thead>
   <tbody>
     <tr>
-      <td>完整的已有区块</td>
-      <td>恢复方块和已完成的阶段</td>
-      <td>玩家砍掉的树会保留被砍后的状态</td>
+      <td>普通 Normal</td>
+      <td>群系 → Noise → 生态 → 光照</td>
+      <td>采密度、选材料、覆盖地表</td>
     </tr>
     <tr>
-      <td>只完成一部分的区块</td>
-      <td>能复用的阶段走加载回调，再安排后续工作</td>
-      <td>已有山坡可以直接进入后续阶段</td>
+      <td>平地 Flat</td>
+      <td>群系 → Noise → 光照</td>
+      <td>从存档读层厚，逐层填充</td>
     </tr>
     <tr>
-      <td>首次访问，没有存档数据</td>
-      <td>从初始区块开始生成</td>
-      <td>当前规则决定山坡和植被</td>
-    </tr>
-    <tr>
-      <td>读取失败或数据校验失败</td>
-      <td>读取失败记录错误并按空块生成，损坏分支报告致命错误</td>
-      <td>要先核对读取记录，避免把文件问题当成地形变化</td>
+      <td>空世界 Empty</td>
+      <td>群系 → 光照</td>
+      <td>保留群系和光照流程，跳过地形填充和树木摆放</td>
     </tr>
   </tbody>
 </table>
 
-<p>对应的分支在 <code class="language-plaintext highlighter-rouge">MiniBlock2/ChunkGen/ChunkGenModule.cpp:186 OnChunkLoadCompleted</code>。能否跳过某一步还要看 <code class="language-plaintext highlighter-rouge">MiniBlock2/ChunkGen/ChunkGenModule.cpp:270 TryCompletedPassChunk</code>。任务完成、有可用区块、已完成的阶段编号不小于请求编号，这三个条件满足后调用该阶段的 <code class="language-plaintext highlighter-rouge">OnLoad</code>。复用地形时仍有加载工作要做。</p>
+<p><code class="language-plaintext highlighter-rouge">Noise</code> 是这套调度器给填充阶段起的名字。阶段准备可写的临时区块，调用已注册构建器，最后批量应用结果。看到这个计时项时，继续记录构建器类型。平地经过这一阶段，却没有采样山体噪声。</p>
 
-<p>因此做种子对照时要准备两份全新归档。另保留一份已经砍过树的归档，单独测读档。否则，新规则只在 B 生效，很容易让人误判边界处出现了接缝。</p>
+<p>另有一种旧式装配也叫普通地形，由脚本开关选择两条路径。关闭时使用 <code class="language-plaintext highlighter-rouge">[0,256)</code> 的高度范围，单个普通地形任务依次处理山形、地表和洞穴，后接生态与光照。开启时改用 <code class="language-plaintext highlighter-rouge">[−64,320)</code>，依次登记特殊群系、群系、噪声与地表、独立雕刻、生态和光照。两条路径自底向上的第一个段分别是 0～15 和 −64～−49。对照时用世界 Y，并记录真正执行的装配列表。只搜索同名的原生注册函数可能找到另一条入口。</p>
 
-<h2 id="2-一张地图究竟运行哪套生成器">2. 一张地图究竟运行哪套生成器</h2>
+<h3 id="22-采样器和生态任务的初始化">2.2 采样器和生态任务的初始化</h3>
 
-<p><code class="language-plaintext highlighter-rouge">SandboxGame</code> 和 <code class="language-plaintext highlighter-rouge">VoxelWorld</code> 都有叫 <code class="language-plaintext highlighter-rouge">Normal</code> 的普通地形，选择生成算法的入口却不同。要复现山坡，先记下实际传给 <code class="language-plaintext highlighter-rouge">AddPass</code> 的有序列表，再看 <code class="language-plaintext highlighter-rouge">SetTerrainBuilder</code> 收到的对象。前者告诉我们执行顺序，后者决定这一步写什么。</p>
+<p>普通地形最容易遗漏的输入是<strong>对象创建时的种子</strong>。在一次先装配、后初始化的实现中，可以沿着下列顺序复核取值。</p>
 
-<h3 id="21-旧业务如何在两条地形路径间切换">2.1 旧业务如何在两条地形路径间切换</h3>
-
-<p>在旧业务中，<code class="language-plaintext highlighter-rouge">ChunkGen_Normal.cpp:119 init</code> 把世界对象和世界种子传给 Lua 的 <code class="language-plaintext highlighter-rouge">NormalTerrainCreateModule</code>。<code class="language-plaintext highlighter-rouge">../AssetRuntime/CommonResource/Script/miniblock/NormalTerrainModule.lua:59 Create</code> 读取 <code class="language-plaintext highlighter-rouge">gUseNewBiome</code>。省去共同的加载与收尾步骤，可以把两个分支展开成下面两行。</p>
-
-<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>关闭  NormalTerrainGenPass → 生态 → 光照
-开启  特殊群系 → 群系 → 噪声填充与地表覆盖 → 雕刻 → 生态 → 光照
+<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>运行时                 模块字段           已构造的对象
+创建世界并读取高度
+创建生成模块 ────────→ 0
+装配普通地形 ─────────┼──────────→ 群系源、基础采样器各复制当前值
+原生初始化 ──────────→ 归档派生种子
+后续区块任务 ─────────┴──────────→ 复制任务种子，生态再混入起点坐标
 </code></pre></div></div>
 
-<p>关闭时的世界最低高度为 0，高度为 256。开启时分别为 −64 和 384。拿两张地图比较地下洞穴，必须先对齐世界 Y 坐标。在这两份配置中，同为自底部算起的第一个段，世界高度分别覆盖 0～15 和 −64～−49。</p>
+<p>这条路径只给权威端装配生成器。业务可以替换装配函数，默认路径根据归档选择模式。构建器按值初始化噪声采样器，后续初始化写回模块字段，初始化回调没有重建已经存在的采样器。由此产生一个可验证的预测，换归档种子时，基础采样器仍可能拿到相同输入，生态任务却拿到不同值。换了自定义装配或重建采样器时，需重新记录构造实参。只比较两张地图的截图难以验证这条推断。</p>
 
-<p>还有一个容易走错的入口。<code class="language-plaintext highlighter-rouge">LineChunkGenModule</code> 也有一套用 C++ 添加阶段的实现。上面的 <code class="language-plaintext highlighter-rouge">ChunkGenNormal::init</code> 实际调用了 Lua，判断这张普通地图的生成顺序应以这个调用点为准。</p>
+<p>自己实现时，可以先解析归档，再向各阶段传递一份不可变参数。若希望只换树林而保留山形，显式分开两个种子。实验把这件事写进 <code class="language-plaintext highlighter-rouge">Seeds</code>，并定义统一的区块和坐标布局。后面所有数组都按世界 Y 访问。</p>
 
-<h3 id="22-为什么平地也会执行噪声阶段">2.2 为什么平地也会执行噪声阶段</h3>
+<div class="language-cpp highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="cp">#include</span> <span class="cpf">&lt;algorithm&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;array&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;cmath&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;cstdint&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;iostream&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;map&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;set&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;stdexcept&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;utility&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;vector&gt;</span><span class="cp">
+</span>
+<span class="k">using</span> <span class="n">U32</span> <span class="o">=</span> <span class="n">std</span><span class="o">::</span><span class="kt">uint32_t</span><span class="p">;</span>
+<span class="k">using</span> <span class="n">Key</span> <span class="o">=</span> <span class="n">std</span><span class="o">::</span><span class="n">pair</span><span class="o">&lt;</span><span class="kt">int</span><span class="p">,</span> <span class="kt">int</span><span class="o">&gt;</span><span class="p">;</span>  <span class="c1">// 区块 X、Z</span>
+<span class="k">struct</span> <span class="nc">Seeds</span> <span class="p">{</span> <span class="n">U32</span> <span class="n">terrain</span><span class="p">,</span> <span class="n">trees</span><span class="p">;</span> <span class="p">};</span>
+<span class="k">constexpr</span> <span class="kt">int</span> <span class="n">W</span> <span class="o">=</span> <span class="mi">16</span><span class="p">,</span> <span class="n">MinY</span> <span class="o">=</span> <span class="o">-</span><span class="mi">64</span><span class="p">,</span> <span class="n">EndY</span> <span class="o">=</span> <span class="mi">320</span><span class="p">,</span> <span class="n">H</span> <span class="o">=</span> <span class="n">EndY</span> <span class="o">-</span> <span class="n">MinY</span><span class="p">;</span>
+<span class="k">enum</span> <span class="n">Tile</span> <span class="o">:</span> <span class="n">std</span><span class="o">::</span><span class="kt">uint8_t</span> <span class="p">{</span> <span class="n">Air</span><span class="p">,</span> <span class="n">Rock</span><span class="p">,</span> <span class="n">Water</span><span class="p">,</span> <span class="n">Lava</span><span class="p">,</span> <span class="n">Grass</span><span class="p">,</span> <span class="n">Dirt</span><span class="p">,</span> <span class="n">Bed</span><span class="p">,</span> <span class="n">Wood</span><span class="p">,</span> <span class="n">Leaf</span> <span class="p">};</span>
 
-<p>回到本文追踪的 <code class="language-plaintext highlighter-rouge">VoxelWorld</code>。<code class="language-plaintext highlighter-rouge">AIGamePlay/SDK/AICoreScripts/Framework/VoxelWorld/VoxelRuntimeSubsystem.lua:514 Create</code> 所在的装配代码只给权威世界创建生成器。默认从原生世界读取归档地形模式。业务提供了 <code class="language-plaintext highlighter-rouge">configureGenerator</code> 时，先执行指定的装配函数。远端客户端接收区块，<code class="language-plaintext highlighter-rouge">InitializeWorld</code> 也会拒绝角色与生成器不匹配的组合。</p>
-
-<p><code class="language-plaintext highlighter-rouge">AIGamePlay/SDK/AICoreScripts/Framework/VoxelWorld/VoxelTerrainModule.lua:60 ConfigureNormal</code>、<code class="language-plaintext highlighter-rouge">ConfigureFlat</code> 和 <code class="language-plaintext highlighter-rouge">ConfigureEmpty</code> 的差别如下。表里保留相同的阶段名，便于对照日志。</p>
-
-<table>
-  <thead>
-    <tr>
-      <th>归档模式</th>
-      <th>首尾之间的阶段</th>
-      <th>结果由谁决定</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td>Normal</td>
-      <td>Biomes → Noise → Ecosys → Light</td>
-      <td>噪声构建器先填形状、覆盖地表，随后生态任务处理摆放</td>
-    </tr>
-    <tr>
-      <td>Flat</td>
-      <td>Biomes → Noise → Light</td>
-      <td>平地构建器按归档层厚填充</td>
-    </tr>
-    <tr>
-      <td>Empty</td>
-      <td>Biomes → Light</td>
-      <td>保留群系和光照流程，跳过地形填充和生态摆放</td>
-    </tr>
-  </tbody>
-</table>
-
-<p>关键在 <code class="language-plaintext highlighter-rouge">MiniBlock2/NewBiomes/NoiseGenPass.cpp:20 ExecuteAsyncInternal</code>。它准备一份可写的 <code class="language-plaintext highlighter-rouge">NativeChunk</code>，把上下文传给当前构建器的 <code class="language-plaintext highlighter-rouge">Process</code>，返回后再调用 <code class="language-plaintext highlighter-rouge">Apply</code>。因此，在性能记录里看到 <code class="language-plaintext highlighter-rouge">NoiseGenPass</code>，还不能推断这段时间花在了噪声采样上。</p>
-
-<p>拿项目测试中的平地配置做一次手算。<code class="language-plaintext highlighter-rouge">surfaceY = 6</code>，从下到上三层厚度分别为 2、3、1。<code class="language-plaintext highlighter-rouge">VoxelWorldFlatTerrain.cpp:36 Process</code> 从 <code class="language-plaintext highlighter-rouge">6 − (2 + 3 + 1) = 0</code> 开始，逐层写入左闭右开的高度区间。</p>
-
-<table>
-  <thead>
-    <tr>
-      <th>层</th>
-      <th>写入的 Y</th>
-      <th style="text-align: right">每个区块写入的格数</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td>底层</td>
-      <td>0、1</td>
-      <td style="text-align: right">512</td>
-    </tr>
-    <tr>
-      <td>中层</td>
-      <td>2、3、4</td>
-      <td style="text-align: right">768</td>
-    </tr>
-    <tr>
-      <td>顶层</td>
-      <td>5</td>
-      <td style="text-align: right">256</td>
-    </tr>
-  </tbody>
-</table>
-
-<p>最高一层写在 5，6 是上界。若在 Y 等于 6 的位置读到空气，这组配置恰好符合预期。平地的这个例子也说明，排查地形差异时要把生成器类型放在种子之前。</p>
-
-<h3 id="23-噪声采样器和生态任务分别何时读取种子">2.3 噪声采样器和生态任务分别何时读取种子</h3>
-
-<p>普通地形还有个更隐蔽的问题。创建生成器、创建噪声采样器、以归档种子初始化世界，分处三段代码。把它们按时间排好，才能判断一次随机输入影响了哪些结果。</p>
-
-<table>
-  <thead>
-    <tr>
-      <th>时刻</th>
-      <th>执行的操作</th>
-      <th>此时能读到什么</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td>创建世界实例</td>
-      <td><code class="language-plaintext highlighter-rouge">CreateRuntimeWorld</code> 预先写入归档高度与地形配置</td>
-      <td>Lua 可以在正式初始化前读到高度</td>
-    </tr>
-    <tr>
-      <td>创建生成模块</td>
-      <td><code class="language-plaintext highlighter-rouge">ChunkGenModuleLua.Create</code> 的第三个参数传入 0</td>
-      <td>模块暂存的种子是 0</td>
-    </tr>
-    <tr>
-      <td>执行默认 Normal 装配</td>
-      <td>创建群系源和噪声构建器</td>
-      <td>构造函数调用当时的 <code class="language-plaintext highlighter-rouge">GetWorldSeed()</code></td>
-    </tr>
-    <tr>
-      <td>初始化原生世界</td>
-      <td>从种子字符串派生数值，调用模块的 <code class="language-plaintext highlighter-rouge">Initialize</code></td>
-      <td>模块保存归档派生的种子</td>
-    </tr>
-    <tr>
-      <td>后续调度区块任务</td>
-      <td>把当时的模块种子复制给任务</td>
-      <td>生态任务再混入目标区块坐标</td>
-    </tr>
-  </tbody>
-</table>
-
-<p>这里最值得核对的是中间两步。<code class="language-plaintext highlighter-rouge">MiniBlock2/NewBiomes/NoiseTerrainBuilder.cpp:20 NoiseSampler</code> 在构造时就把种子按值传入采样器，<code class="language-plaintext highlighter-rouge">MiniBlock2/NewBiomes/NoiseSampler.cpp:170 NewInstance</code> 用它建立位置随机源。随后 <code class="language-plaintext highlighter-rouge">VoxelWorld.cpp:131 DeriveWorldSeed</code> 才从归档设置世界种子。<code class="language-plaintext highlighter-rouge">MiniBlock2/ChunkGen/ChunkGenModule.cpp:60 Initialize</code> 改写模块字段，<code class="language-plaintext highlighter-rouge">MiniBlock2/ChunkGen/ChunkGenModuleLua.h:16 OnInitialize</code> 的实现为空。在这条默认路径中没有看到它重新创建先前的采样器。</p>
-
-<p>另一处读种子的位置是 <code class="language-plaintext highlighter-rouge">MiniBlock2/ChunkGen/ChunkGenPass.cpp:202 GetWorldSeed</code>，这时已经在安排区块任务。<strong>这解释了为什么只打印世界初始化后的种子，无法证明山形和生态使用了同一份随机输入。</strong></p>
-
-<p>由调用顺序可以提出一个可检验的推断。保持默认装配与高度不变，只替换普通地图的种子，构造期的基础噪声输入可以保持不变，后续生态任务却能拿到不同的种子。验证时要在构造采样器和创建任务两处分别记录种子，再比较相同坐标的密度角点。若实际运行使用了自定义装配、重建了采样器，或者两次构造时拿到的值已经不同，就应重新判断。这里没有对两张完整地图做实机比对。</p>
-
-<h2 id="3-群系怎样影响山形和地表">3. 群系怎样影响山形和地表</h2>
-
-<p>如果 P 和 Q 都标着“平原”，它们的地面也能相差一格吗？要回答这个问题，得知道群系编号是在山形计算之前选定，还是和山形共用一组气候输入。两条路径给出了不同的做法。</p>
-
-<h3 id="31-旧路径从群系编号混合邻域高度">3.1 旧路径从群系编号混合邻域高度</h3>
-
-<p>先看 <code class="language-plaintext highlighter-rouge">gUseNewBiome</code> 关闭时的普通地形。<code class="language-plaintext highlighter-rouge">TerrainIDGenerator.cpp:3845 TGenUnitRiverMix</code> 把河流混进已有的群系图，下一层再混入峡谷。这里分出两个读取入口。</p>
-
-<ul>
-  <li><code class="language-plaintext highlighter-rouge">getGenIDs</code> 读取混入峡谷后的粗图。<code class="language-plaintext highlighter-rouge">EcosysManager.cpp:108 getGenEcosystems</code> 把编号转成生态对象，供计算高度时使用。</li>
-  <li><code class="language-plaintext highlighter-rouge">getGenIndices</code> 多走一层 <code class="language-plaintext highlighter-rouge">TGenUnitVoronoiZoom</code>，得到更细的分区。山体填好后，生成器用这张图在 16 × 16 个水平位置上选地表材料，保存每列的群系。</li>
-</ul>
-
-<p>生成一个区块，为什么先要取 9 × 9 个群系？<code class="language-plaintext highlighter-rouge">NormalTerrainGenPass.cpp:793 ExecuteAsyncInternal</code> 把 16 格划成 4 段。算上两端，每个方向需要 5 个采样位置。每个位置还要向两边各看 2 个邻居，于是一次取够 <code class="language-plaintext highlighter-rouge">5 + 2 + 2 = 9</code> 个位置。A 的粗图横坐标从 −2 到 6，B 从 2 到 10。两者在交界点 4 上取到的邻域都是 2 到 6。</p>
-
-<p><code class="language-plaintext highlighter-rouge">NormalTerrainGenPass.cpp:868 InterpolMinMaxHeight</code> 用 5 × 5 邻域分别混合高度参数。每个邻居的权重取决于距离和最低高度。若邻居的最低高度高于中心，权重再减半。高山紧挨平地时，这个分支会减小高山对平地一侧的影响。函数把加权和除以总权重，再缩放两个参数，交给后面的噪声计算。</p>
-
-<p>有两处会改变上述推演。自定义地形能从特征图直接取得高度与梯度，例如火山。高度插值配置还会让纵向采样点数从 17 变成 34。排查一座突然变陡的山，应先确认它是否走到 <code class="language-plaintext highlighter-rouge">NormalTerrainGenPass.cpp:1186 InterpolMinMaxHeight</code> 这个调用点。</p>
-
-<p>旧路径还有一个值得单独核对的读数。按 <code class="language-plaintext highlighter-rouge">MiniBlock/Core/MiniBlockCommon.h:807 xz2Index</code>，P 在 A 的列索引为 <code class="language-plaintext highlighter-rouge">9 × 16 + 15 = 159</code>。<code class="language-plaintext highlighter-rouge">MiniBlock/Utils/CompressBiomes.h:11 GetBiomeDef</code> 的双参数重载先读这一列保存的群系编号。单参数重载在 <code class="language-plaintext highlighter-rouge">MiniBlock/Utils/CompressBiomes.h:26 GetBiomeDef</code> 直接拿 159 去查定义表。若该列保存的编号与 159 不同，这两个查询就会查到不同的表项。</p>
-
-<p>遇到“同一列打印出两个群系”时，可以同时记录 <code class="language-plaintext highlighter-rouge">GetBiomeId(159)</code>、<code class="language-plaintext highlighter-rouge">GetBiomeDef(15, 9)</code> 与 <code class="language-plaintext highlighter-rouge">GetBiomeDef(159)</code>。这是旧版二维读取接口中可从代码看出的差异，尚未在实际地图中复现。<code class="language-plaintext highlighter-rouge">MiniBlock2/Core/ChunkSection.cpp:146 GetBiome3d</code> 会先把索引解回三维坐标，走的是另一套读取逻辑。</p>
-
-<h3 id="32-新路径用六维气候选群系用样条塑形">3.2 新路径用六维气候选群系，用样条塑形</h3>
-
-<p>在 <code class="language-plaintext highlighter-rouge">MiniBlock2</code> 中，<code class="language-plaintext highlighter-rouge">MiniBlock2/NewBiomes/NoiseSampler.cpp:463 GetFlatNoiseData</code> 先偏移水平采样坐标，求出大陆度、侵蚀度和奇异度。接着，同一组数据分两路使用。</p>
-
-<table>
-  <thead>
-    <tr>
-      <th>要求出的结果</th>
-      <th>运算</th>
-      <th>消费者</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td>地形参数</td>
-      <td>把大陆度、侵蚀度和奇异度送入样条，取出高度偏移、变化系数和锯齿强度</td>
-      <td>密度计算，以及气候中的深度计算</td>
-    </tr>
-    <tr>
-      <td>群系编号</td>
-      <td>在这三维上补入温度、湿度和深度，用六维坐标查群系参数表</td>
-      <td>地表材料、生态规则及其他按群系选择的分支</td>
-    </tr>
-  </tbody>
-</table>
-
-<p><code class="language-plaintext highlighter-rouge">MiniBlock2/NewBiomes/NoiseSampler.cpp:498 GetTerrainInfo</code> 调用 <code class="language-plaintext highlighter-rouge">TerrainShaper</code>。样条用一组控制点定义气候值与地形参数间的曲线。以高度偏移为例，<code class="language-plaintext highlighter-rouge">MiniBlock2/NewBiomes/TerrainShaper.cpp:128 Offset</code> 对输入点求值，再加配置偏移。两列地面即便最终分到同一个群系，曲线在两个输入点上的值仍然可以不同。</p>
-
-<p>另一条路上，<code class="language-plaintext highlighter-rouge">MiniBlock2/NewBiomes/NoiseSampler.cpp:480 Target</code> 拼出六维坐标。群系规则给每一维规定一个区间。落在区间内距离为 0，落在外面就量到最近端点。<code class="language-plaintext highlighter-rouge">MiniBlock2/NewBiomes/Climate.h:188 Distance</code> 把六个距离的平方相加，<code class="language-plaintext highlighter-rouge">MiniBlock2/NewBiomes/BiomeSource.cpp:165 GetNoiseBiome</code> 查找匹配的主群系，再尝试选择子群系。</p>
-
-<p>例如，忽略量化，温度 0.6 到区间 <code class="language-plaintext highlighter-rouge">[0, 0.4]</code> 的距离为 0.2，到 <code class="language-plaintext highlighter-rouge">[0.5, 0.7]</code> 的距离为 0。其余五维距离相同时，第二条规则占优。把这个例子放回默认世界，还需要看表里到底有几种候选。</p>
-
-<p><code class="language-plaintext highlighter-rouge">AIGamePlay/SDK/AICoreScripts/Framework/VoxelWorld/VoxelTerrainModule.lua:18 createBiomes</code> 只登记了 <code class="language-plaintext highlighter-rouge">PLAINS</code>，五个输入区间都取全范围。<code class="language-plaintext highlighter-rouge">MiniBlock2/NewBiomes/LuaBiomeBuilder.cpp:25 AddSurfaceBiomeLua</code> 将它登记在深度 0 和 1 两个位置，选中哪一个都返回平原。<strong>默认普通地形即便只有一个群系，仍然能生成起伏。</strong> 只改平原的顶层材料，也不会让样条输出的山形变平。</p>
-
-<p><code class="language-plaintext highlighter-rouge">MiniBlock2/NewBiomes/NoiseTerrainBuilder.cpp:69 CreateBiomes</code> 把结果写进每个 16 格高的区块段。每轴存 4 个群系位置，共 64 个，每个位置覆盖 4 × 4 × 4 格。接下来要算的密度场有自己的采样间距。</p>
-
-<h2 id="4-从八个密度样本算出区块边缘的一格">4. 从八个密度样本算出区块边缘的一格</h2>
-
-<p>现在固定一套普通地形配置，只看 P 脚下的岩石。引擎先在较稀的网格上算出一组有正负的标量，再把相邻八个角点的值插到每一格。这组标量就是这里说的密度。它给出山体的轮廓，后续还要经过材料规则才能得到方块。</p>
-
-<h3 id="41-地形偏移起伏和混合噪声如何决定密度">4.1 地形偏移、起伏和混合噪声如何决定密度</h3>
-
-<p><code class="language-plaintext highlighter-rouge">MiniBlock2/NewBiomes/NoiseSampler.cpp:295 CalculateDensity</code> 先让已登记的地形修改器调整参数。省去洞穴分支和上下边界修正，中间的计算可以写成下面四行。</p>
-
-<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>深度     = 把 Y 从世界底到顶映射到 1.5 至 −1.5，限制在区间内，再加高度偏移
-起伏     = 用锯齿强度缩放水平位置上的锯齿噪声
-基础值 d = (深度 + 起伏) × 变化系数
-混合结果 = (d &gt; 0 时取 4 × d，否则取 d) + 三维混合噪声
+<span class="kt">void</span> <span class="nf">check</span><span class="p">(</span><span class="kt">bool</span> <span class="n">ok</span><span class="p">,</span> <span class="k">const</span> <span class="kt">char</span><span class="o">*</span> <span class="n">name</span><span class="p">)</span> <span class="p">{</span>
+    <span class="k">if</span> <span class="p">(</span><span class="o">!</span><span class="n">ok</span><span class="p">)</span> <span class="k">throw</span> <span class="n">std</span><span class="o">::</span><span class="n">runtime_error</span><span class="p">(</span><span class="n">name</span><span class="p">);</span>
+<span class="p">}</span>
+<span class="kt">int</span> <span class="nf">floorBlock</span><span class="p">(</span><span class="kt">int</span> <span class="n">x</span><span class="p">,</span> <span class="kt">int</span> <span class="n">step</span><span class="p">)</span> <span class="p">{</span>
+    <span class="k">return</span> <span class="n">x</span> <span class="o">/</span> <span class="n">step</span> <span class="o">-</span> <span class="p">(</span><span class="n">x</span> <span class="o">%</span> <span class="n">step</span> <span class="o">&lt;</span> <span class="mi">0</span> <span class="o">?</span> <span class="mi">1</span> <span class="o">:</span> <span class="mi">0</span><span class="p">);</span>
+<span class="p">}</span>
+<span class="k">struct</span> <span class="nc">Chunk</span> <span class="p">{</span>
+    <span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">Tile</span><span class="o">&gt;</span> <span class="n">cells</span> <span class="o">=</span> <span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">Tile</span><span class="o">&gt;</span><span class="p">(</span><span class="n">W</span> <span class="o">*</span> <span class="n">W</span> <span class="o">*</span> <span class="n">H</span><span class="p">,</span> <span class="n">Air</span><span class="p">);</span>
+    <span class="k">static</span> <span class="kt">int</span> <span class="n">index</span><span class="p">(</span><span class="kt">int</span> <span class="n">x</span><span class="p">,</span> <span class="kt">int</span> <span class="n">y</span><span class="p">,</span> <span class="kt">int</span> <span class="n">z</span><span class="p">)</span> <span class="p">{</span>
+        <span class="n">check</span><span class="p">(</span><span class="mi">0</span> <span class="o">&lt;=</span> <span class="n">x</span> <span class="o">&amp;&amp;</span> <span class="n">x</span> <span class="o">&lt;</span> <span class="n">W</span> <span class="o">&amp;&amp;</span> <span class="mi">0</span> <span class="o">&lt;=</span> <span class="n">z</span> <span class="o">&amp;&amp;</span> <span class="n">z</span> <span class="o">&lt;</span> <span class="n">W</span> <span class="o">&amp;&amp;</span>
+              <span class="n">MinY</span> <span class="o">&lt;=</span> <span class="n">y</span> <span class="o">&amp;&amp;</span> <span class="n">y</span> <span class="o">&lt;</span> <span class="n">EndY</span><span class="p">,</span> <span class="s">"outside chunk"</span><span class="p">);</span>
+        <span class="k">return</span> <span class="p">((</span><span class="n">y</span> <span class="o">-</span> <span class="n">MinY</span><span class="p">)</span> <span class="o">*</span> <span class="n">W</span> <span class="o">+</span> <span class="n">z</span><span class="p">)</span> <span class="o">*</span> <span class="n">W</span> <span class="o">+</span> <span class="n">x</span><span class="p">;</span>
+    <span class="p">}</span>
+    <span class="n">Tile</span><span class="o">&amp;</span> <span class="n">at</span><span class="p">(</span><span class="kt">int</span> <span class="n">x</span><span class="p">,</span> <span class="kt">int</span> <span class="n">y</span><span class="p">,</span> <span class="kt">int</span> <span class="n">z</span><span class="p">)</span> <span class="p">{</span> <span class="k">return</span> <span class="n">cells</span><span class="p">[</span><span class="n">index</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">z</span><span class="p">)];</span> <span class="p">}</span>
+    <span class="n">Tile</span> <span class="n">at</span><span class="p">(</span><span class="kt">int</span> <span class="n">x</span><span class="p">,</span> <span class="kt">int</span> <span class="n">y</span><span class="p">,</span> <span class="kt">int</span> <span class="n">z</span><span class="p">)</span> <span class="k">const</span> <span class="p">{</span> <span class="k">return</span> <span class="n">cells</span><span class="p">[</span><span class="n">index</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">z</span><span class="p">)];</span> <span class="p">}</span>
+<span class="p">};</span>
+<span class="k">using</span> <span class="n">Region</span> <span class="o">=</span> <span class="n">std</span><span class="o">::</span><span class="n">map</span><span class="o">&lt;</span><span class="n">Key</span><span class="p">,</span> <span class="n">Chunk</span><span class="o">&gt;</span><span class="p">;</span>
+<span class="k">template</span><span class="o">&lt;</span><span class="k">class</span> <span class="nc">R</span><span class="p">&gt;</span>
+<span class="k">decltype</span><span class="p">(</span><span class="k">auto</span><span class="p">)</span> <span class="n">cell</span><span class="p">(</span><span class="n">R</span><span class="o">&amp;</span> <span class="n">region</span><span class="p">,</span> <span class="kt">int</span> <span class="n">x</span><span class="p">,</span> <span class="kt">int</span> <span class="n">y</span><span class="p">,</span> <span class="kt">int</span> <span class="n">z</span><span class="p">)</span> <span class="p">{</span>
+    <span class="k">const</span> <span class="kt">int</span> <span class="n">cx</span> <span class="o">=</span> <span class="n">floorBlock</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">W</span><span class="p">),</span> <span class="n">cz</span> <span class="o">=</span> <span class="n">floorBlock</span><span class="p">(</span><span class="n">z</span><span class="p">,</span> <span class="n">W</span><span class="p">);</span>
+    <span class="k">return</span> <span class="n">region</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">Key</span><span class="p">{</span><span class="n">cx</span><span class="p">,</span> <span class="n">cz</span><span class="p">}).</span><span class="n">at</span><span class="p">(</span><span class="n">x</span> <span class="o">-</span> <span class="n">cx</span> <span class="o">*</span> <span class="n">W</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">z</span> <span class="o">-</span> <span class="n">cz</span> <span class="o">*</span> <span class="n">W</span><span class="p">);</span>
+<span class="p">}</span>
 </code></pre></div></div>
 
-<p>高度偏移会改变这列方块在哪个高度穿过零点。变化系数放大或缩小基础值，影响混合噪声要有多强才能改变符号。锯齿强度为零时，<code class="language-plaintext highlighter-rouge">MiniBlock2/NewBiomes/NoiseSampler.cpp:349 SampleJaggedNoise</code> 直接返回零。最后还有 <code class="language-plaintext highlighter-rouge">ApplySlide</code>，在顶部和底部按配置把结果拉向指定值。靠近世界上下界时，不能只用中间四行反推地形。</p>
+<p><code class="language-plaintext highlighter-rouge">region.at</code> 在区块缺席时会报错。后台误把未知邻区当成空气，就可能批准一棵本来放不下的树。实验只遍历原点附近，超大地图应在区块坐标乘区块宽度之前扩展到足够宽的整数，并对最终坐标设限。</p>
 
-<p>每一格都用到密度，粗网格要放多少个采样点？<code class="language-plaintext highlighter-rouge">AIGamePlay/SDK/AICoreScripts/Framework/VoxelWorld/MiniBlock2/NormalTerrainNoise.lua:7 DEFAULT_NOISE_SIZE_HORIZONTAL</code> 和下一行把水平、垂直尺寸设为 1 和 2。<code class="language-plaintext highlighter-rouge">MiniBlock2/NewBiomes/NoiseSettings.cpp:52 GetCellHeight</code> 以及 <code class="language-plaintext highlighter-rouge">GetCellWidth</code> 将单位换回方块，得到 X、Y、Z 方向的间距 4、8、4。</p>
+<h3 id="23-平地与空世界对照">2.3 平地与空世界对照</h3>
 
-<p>假设世界高 384 格，整个区块有 <code class="language-plaintext highlighter-rouge">16 × 384 × 16 = 98,304</code> 个方块位置。一个覆盖全高的标量场在三个方向上分成 4、48、4 段，连同端点需要 <code class="language-plaintext highlighter-rouge">5 × 49 × 5 = 1,225</code> 个采样位置。<code class="language-plaintext highlighter-rouge">MiniBlock2/NewBiomes/NoiseInterpolator.cpp:30 FillSlice</code> 按 X 填充两个相邻的 YZ 切面，走完一列单元就交换缓冲，下一轮只补新的切面。这个计数只描述一个场的网格规模，逐格插值、含水层和材料判断仍然要做。</p>
+<p>先用一个没有噪声的世界校准高度。平地上界 <code class="language-plaintext highlighter-rouge">surfaceY = 6</code>，从下到上层厚为 2、3、1。底面为 <code class="language-plaintext highlighter-rouge">6 − (2 + 3 + 1) = 0</code>。三个区间为 <code class="language-plaintext highlighter-rouge">[0,2)</code>、<code class="language-plaintext highlighter-rouge">[2,5)</code>、<code class="language-plaintext highlighter-rouge">[5,6)</code>，各写入 512、768、256 格。Y 等于 6 时应该读到空气。</p>
 
-<h3 id="42-手算一次三线性插值核对两侧共享的采样面">4.2 手算一次三线性插值，核对两侧共享的采样面</h3>
+<div class="language-cpp highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="n">Chunk</span> <span class="nf">flat</span><span class="p">(</span><span class="kt">int</span> <span class="n">upper</span><span class="p">,</span> <span class="k">const</span> <span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">pair</span><span class="o">&lt;</span><span class="n">Tile</span><span class="p">,</span> <span class="kt">int</span><span class="o">&gt;&gt;&amp;</span> <span class="n">layers</span><span class="p">)</span> <span class="p">{</span>
+    <span class="n">check</span><span class="p">(</span><span class="o">!</span><span class="n">layers</span><span class="p">.</span><span class="n">empty</span><span class="p">()</span> <span class="o">&amp;&amp;</span> <span class="n">upper</span> <span class="o">&gt;</span> <span class="n">MinY</span> <span class="o">&amp;&amp;</span> <span class="n">upper</span> <span class="o">&lt;=</span> <span class="n">EndY</span><span class="p">,</span> <span class="s">"flat bounds"</span><span class="p">);</span>
+    <span class="kt">int</span> <span class="n">first</span> <span class="o">=</span> <span class="n">upper</span><span class="p">;</span>
+    <span class="k">for</span> <span class="p">(</span><span class="k">auto</span> <span class="p">[</span><span class="n">id</span><span class="p">,</span> <span class="n">n</span><span class="p">]</span> <span class="o">:</span> <span class="n">layers</span><span class="p">)</span> <span class="p">{</span>
+        <span class="n">check</span><span class="p">((</span><span class="n">id</span> <span class="o">==</span> <span class="n">Rock</span> <span class="o">||</span> <span class="n">id</span> <span class="o">==</span> <span class="n">Dirt</span> <span class="o">||</span> <span class="n">id</span> <span class="o">==</span> <span class="n">Grass</span><span class="p">)</span> <span class="o">&amp;&amp;</span>
+              <span class="n">n</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="o">&amp;&amp;</span> <span class="n">n</span> <span class="o">&lt;=</span> <span class="n">first</span> <span class="o">-</span> <span class="n">MinY</span><span class="p">,</span> <span class="s">"flat layer"</span><span class="p">);</span>
+        <span class="n">first</span> <span class="o">-=</span> <span class="n">n</span><span class="p">;</span>
+    <span class="p">}</span>
+    <span class="n">Chunk</span> <span class="n">c</span><span class="p">;</span>
+    <span class="k">for</span> <span class="p">(</span><span class="k">auto</span> <span class="p">[</span><span class="n">id</span><span class="p">,</span> <span class="n">n</span><span class="p">]</span> <span class="o">:</span> <span class="n">layers</span><span class="p">)</span> <span class="p">{</span>
+        <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">y</span> <span class="o">=</span> <span class="n">first</span><span class="p">;</span> <span class="n">y</span> <span class="o">&lt;</span> <span class="n">first</span> <span class="o">+</span> <span class="n">n</span><span class="p">;</span> <span class="o">++</span><span class="n">y</span><span class="p">)</span>
+            <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">z</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">z</span> <span class="o">&lt;</span> <span class="n">W</span><span class="p">;</span> <span class="o">++</span><span class="n">z</span><span class="p">)</span>
+                <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">x</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">x</span> <span class="o">&lt;</span> <span class="n">W</span><span class="p">;</span> <span class="o">++</span><span class="n">x</span><span class="p">)</span> <span class="n">c</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">z</span><span class="p">)</span> <span class="o">=</span> <span class="n">id</span><span class="p">;</span>
+        <span class="n">first</span> <span class="o">+=</span> <span class="n">n</span><span class="p">;</span>
+    <span class="p">}</span>
+    <span class="k">return</span> <span class="n">c</span><span class="p">;</span>
+<span class="p">}</span>
+</code></pre></div></div>
 
-<p><code class="language-plaintext highlighter-rouge">MiniBlock2/NewBiomes/NoiseTerrainBuilder.cpp:150 DoFill</code> 遍历到 P 时，它位于 <code class="language-plaintext highlighter-rouge">x = 12～16</code>、<code class="language-plaintext highlighter-rouge">y = 64～72</code>、<code class="language-plaintext highlighter-rouge">z = 8～12</code> 的单元里。相对位置分别是 <code class="language-plaintext highlighter-rouge">u = 3/4</code>、<code class="language-plaintext highlighter-rouge">v = 3/8</code>、<code class="language-plaintext highlighter-rouge">w = 1/4</code>。给八个角点填入一组便于手算的示例值。</p>
+<p>先检查整套参数，再构造临时区块。若顶层厚度非法，调用者看不到只铺了底层的半成品。空世界的方块部分直接用默认的 <code class="language-plaintext highlighter-rouge">Chunk</code>。平地缺层视为配置错误，避免一次错误输入把整张地图变成空世界。</p>
+
+<h2 id="3-群系与地形塑形">3. 群系与地形塑形</h2>
+
+<h3 id="31-邻域高度混合">3.1 邻域高度混合</h3>
+
+<p>如果 P 和 Q 同属平原，它们的地面高度一定相同吗？先看一种由群系编号驱动高度的方案。生成一块 16 × 16 的地形，粗网格每隔 4 格取一点。每轴有四个间隔、五个端点。每个端点还要看左右各两个邻居，一次就要读 <code class="language-plaintext highlighter-rouge">(5 + 2 + 2)² = 81</code> 个粗群系。</p>
+
+<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>粗网格 X        −2  −1   0   1   2   3   4   5   6   7   8   9  10
+A 的取样范围    [─────────────────────────────────]
+B 的取样范围                    [─────────────────────────────────]
+共享点的邻域                    [─────── 4 ───────]
+世界 X                                   16
+</code></pre></div></div>
+
+<p>粗图先混入河流与峡谷，编号映射成生态参数。以每个端点为中心，分别混合 5 × 5 邻域里的最低高度和起伏参数。参考做法把距离权重除以 <code class="language-plaintext highlighter-rouge">邻居最低高度 + 2</code>，低于 −2 时将分母改为 0.1。高于中心的邻居权重再减半，减弱山地对平原一侧的影响。两项加权和分别除以总权重，再把最低高度映射为 <code class="language-plaintext highlighter-rouge">(4h − 1) / 8</code>，起伏映射为 <code class="language-plaintext highlighter-rouge">0.9a + 0.1</code>。自定义高度表若允许精确的 −2，要检查分母为零的边界，缺少全部邻居时也要拒绝零总权重。</p>
+
+<p>山体填好后，再用细分后的 16 × 16 群系图决定每列地表材料。火山等定制地形还可直接提供高度和梯度，纵向取样配置也可能将 17 个采样点改为 34 个。若只改普通高度混合却看不到变化，先确认当前位置有没有走定制分支。</p>
+
+<p>另一个常见误读是把数组下标当群系编号。P 的列下标为 <code class="language-plaintext highlighter-rouge">9 × 16 + 15 = 159</code>。某些二维接口里，双参数查询先读该列保存的编号，单参数查询直接用传入值查定义表。把 <code class="language-plaintext highlighter-rouge">159</code> 塞给后者会查第 159 号定义。排查时同时输出列下标、保存的编号和最终定义。三维群系还要先还原 Y，不能沿用整列一个编号的假设。</p>
+
+<h3 id="32-六维气候与样条">3.2 六维气候与样条</h3>
+
+<p>另一种方案让群系和山形共用气候输入。先偏移水平采样位置，得到大陆度、侵蚀度和奇异度。三项送入样条曲线，输出高度偏移、起伏系数和锯齿强度。高度偏移又参与深度计算。把温度、湿度和深度补进来，才得到选择群系用的六维点。</p>
+
+<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>                  ┌──→ 样条 ──→ 偏移、系数、锯齿 ──→ 山形密度
+大陆度、侵蚀度、奇异度        │
+                  │           └→ 偏移与 Y → 深度 ┐
+                  └──────────────────────────────┼→ 六维距离 → 主群系 → 子群系
+                  温度、湿度 ────────────────────┘                       ↓
+                                                                   覆土与生态
+</code></pre></div></div>
+
+<p>每条规则在六个轴上各给一个闭区间。轴距离为 <code class="language-plaintext highlighter-rouge">max(下界 − 值, 0, 值 − 上界)</code>，总距离为六个轴距离的平方和。温度 0.6 到 <code class="language-plaintext highlighter-rouge">[0,0.4]</code> 和 <code class="language-plaintext highlighter-rouge">[0.5,0.7]</code> 的距离分别为 0.2 和 0。其余维度相同时，后一条更近。高精度配置将坐标乘 10,000 再截断到 64 位整数，另一档乘 1,000 并用 32 位整数。定位贴着边界的群系时，打印量化后的点、各轴分量和并列结果的选择顺序。</p>
+
+<p>普通地形可以只注册平原一项，让五个输入区间覆盖全域，深度分别登记 0 和 1 两个点。无论哪个点最近，结果都是平原。<strong>即使所有列都叫平原，样条仍会随气候连续变化。</strong> 在这套路径里，把平原的草换成沙子不会自动压平山坡。</p>
+
+<p>每个 16³ 的段按每轴 4 个位置存 64 个群系样本，名义间距 4 格。地形密度是另一张网格，纵向间距还可以不同。两种缓存即使水平对齐，也不能共用同一个数组下标。</p>
+
+<h3 id="33-可重复的密度采样器">3.3 可重复的密度采样器</h3>
+
+<p>先看关闭洞穴的密度主干。地形修改器可以先调整样条输出。把 Y 从世界底到顶限制映射为 1.5 到 −1.5，加高度偏移得到深度。锯齿噪声的负半轴按配置衰减，再乘锯齿强度。强度为零时可跳过这次采样。</p>
+
+<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>d = (深度 + 锯齿项) × 起伏系数
+混合密度 = (d &gt; 0 时取 4d，否则取 d) + 三维混合噪声
+角点密度 = 先应用顶部过渡，再应用底部过渡
+</code></pre></div></div>
+
+<p>提高偏移会移动过零高度。增大正的起伏系数会让同一份三维噪声更难改变符号。顶部和底部过渡用 <code class="language-plaintext highlighter-rouge">t = clamp((到边界的单元数 − 起始偏移) / 宽度, 0, 1)</code>，从目标密度插到混合密度。宽度为零时直接保留原值。</p>
+
+<p>下面给两种可切换的输入。<code class="language-plaintext highlighter-rouge">slope</code> 是一张有精确解的斜面，方便逐格比对。<code class="language-plaintext highlighter-rouge">landscape</code> 用坐标哈希构造平滑的二维值噪声，再给每个三维格点加细节。两者共用后面的插值、材料和生态代码。所有随机值都由坐标和显式种子产生，换遍历顺序不会消耗别人的随机数。</p>
+
+<div class="language-cpp highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="n">U32</span> <span class="nf">hashAt</span><span class="p">(</span><span class="n">U32</span> <span class="n">seed</span><span class="p">,</span> <span class="kt">int</span> <span class="n">x</span><span class="p">,</span> <span class="kt">int</span> <span class="n">y</span><span class="p">,</span> <span class="kt">int</span> <span class="n">z</span><span class="p">)</span> <span class="p">{</span>
+    <span class="n">U32</span> <span class="n">h</span> <span class="o">=</span> <span class="n">seed</span><span class="p">;</span>
+    <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">v</span> <span class="o">:</span> <span class="p">{</span><span class="n">x</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">z</span><span class="p">})</span>
+        <span class="n">h</span> <span class="o">=</span> <span class="p">(</span><span class="n">h</span> <span class="o">^</span> <span class="k">static_cast</span><span class="o">&lt;</span><span class="n">U32</span><span class="o">&gt;</span><span class="p">(</span><span class="n">v</span><span class="p">))</span> <span class="o">*</span> <span class="mi">16777619u</span><span class="p">;</span>
+    <span class="n">h</span> <span class="o">^=</span> <span class="n">h</span> <span class="o">&gt;&gt;</span> <span class="mi">16</span><span class="p">;</span>
+    <span class="n">h</span> <span class="o">*=</span> <span class="mi">2246822519u</span><span class="p">;</span>
+    <span class="k">return</span> <span class="n">h</span> <span class="o">^</span> <span class="p">(</span><span class="n">h</span> <span class="o">&gt;&gt;</span> <span class="mi">13</span><span class="p">);</span>
+<span class="p">}</span>
+<span class="kt">double</span> <span class="nf">value</span><span class="p">(</span><span class="n">U32</span> <span class="n">seed</span><span class="p">,</span> <span class="kt">int</span> <span class="n">x</span><span class="p">,</span> <span class="kt">int</span> <span class="n">y</span><span class="p">,</span> <span class="kt">int</span> <span class="n">z</span><span class="p">)</span> <span class="p">{</span>
+    <span class="k">return</span> <span class="p">(</span><span class="n">hashAt</span><span class="p">(</span><span class="n">seed</span><span class="p">,</span> <span class="n">x</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">z</span><span class="p">)</span> <span class="o">&amp;</span> <span class="mi">65535u</span><span class="p">)</span> <span class="o">/</span> <span class="mf">32767.5</span> <span class="o">-</span> <span class="mf">1.0</span><span class="p">;</span>
+<span class="p">}</span>
+<span class="kt">double</span> <span class="nf">mix</span><span class="p">(</span><span class="kt">double</span> <span class="n">a</span><span class="p">,</span> <span class="kt">double</span> <span class="n">b</span><span class="p">,</span> <span class="kt">double</span> <span class="n">t</span><span class="p">)</span> <span class="p">{</span>
+    <span class="k">if</span> <span class="p">(</span><span class="n">t</span> <span class="o">==</span> <span class="mf">0.0</span><span class="p">)</span> <span class="k">return</span> <span class="n">a</span><span class="p">;</span>
+    <span class="k">if</span> <span class="p">(</span><span class="n">t</span> <span class="o">==</span> <span class="mf">1.0</span><span class="p">)</span> <span class="k">return</span> <span class="n">b</span><span class="p">;</span>
+    <span class="k">return</span> <span class="n">a</span> <span class="o">+</span> <span class="p">(</span><span class="n">b</span> <span class="o">-</span> <span class="n">a</span><span class="p">)</span> <span class="o">*</span> <span class="n">t</span><span class="p">;</span>
+<span class="p">}</span>
+<span class="kt">double</span> <span class="nf">smooth</span><span class="p">(</span><span class="kt">double</span> <span class="n">t</span><span class="p">)</span> <span class="p">{</span> <span class="k">return</span> <span class="n">t</span> <span class="o">*</span> <span class="n">t</span> <span class="o">*</span> <span class="p">(</span><span class="mf">3.0</span> <span class="o">-</span> <span class="mf">2.0</span> <span class="o">*</span> <span class="n">t</span><span class="p">);</span> <span class="p">}</span>
+<span class="kt">double</span> <span class="nf">field</span><span class="p">(</span><span class="n">U32</span> <span class="n">seed</span><span class="p">,</span> <span class="kt">int</span> <span class="n">x</span><span class="p">,</span> <span class="kt">int</span> <span class="n">z</span><span class="p">,</span> <span class="kt">int</span> <span class="n">span</span><span class="p">)</span> <span class="p">{</span>
+    <span class="k">const</span> <span class="kt">int</span> <span class="n">i</span> <span class="o">=</span> <span class="n">floorBlock</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">span</span><span class="p">),</span> <span class="n">j</span> <span class="o">=</span> <span class="n">floorBlock</span><span class="p">(</span><span class="n">z</span><span class="p">,</span> <span class="n">span</span><span class="p">);</span>
+    <span class="k">const</span> <span class="kt">double</span> <span class="n">u</span> <span class="o">=</span> <span class="n">smooth</span><span class="p">(</span><span class="kt">double</span><span class="p">(</span><span class="n">x</span> <span class="o">-</span> <span class="n">i</span> <span class="o">*</span> <span class="n">span</span><span class="p">)</span> <span class="o">/</span> <span class="n">span</span><span class="p">);</span>
+    <span class="k">const</span> <span class="kt">double</span> <span class="n">w</span> <span class="o">=</span> <span class="n">smooth</span><span class="p">(</span><span class="kt">double</span><span class="p">(</span><span class="n">z</span> <span class="o">-</span> <span class="n">j</span> <span class="o">*</span> <span class="n">span</span><span class="p">)</span> <span class="o">/</span> <span class="n">span</span><span class="p">);</span>
+    <span class="k">auto</span> <span class="n">row</span> <span class="o">=</span> <span class="p">[</span><span class="o">&amp;</span><span class="p">](</span><span class="kt">int</span> <span class="n">k</span><span class="p">)</span> <span class="p">{</span>
+        <span class="k">return</span> <span class="n">mix</span><span class="p">(</span><span class="n">value</span><span class="p">(</span><span class="n">seed</span><span class="p">,</span> <span class="n">i</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="n">k</span><span class="p">),</span> <span class="n">value</span><span class="p">(</span><span class="n">seed</span><span class="p">,</span> <span class="n">i</span> <span class="o">+</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="n">k</span><span class="p">),</span> <span class="n">u</span><span class="p">);</span>
+    <span class="p">};</span>
+    <span class="k">return</span> <span class="nf">mix</span><span class="p">(</span><span class="n">row</span><span class="p">(</span><span class="n">j</span><span class="p">),</span> <span class="n">row</span><span class="p">(</span><span class="n">j</span> <span class="o">+</span> <span class="mi">1</span><span class="p">),</span> <span class="n">w</span><span class="p">);</span>
+<span class="p">}</span>
+<span class="kt">double</span> <span class="nf">slide</span><span class="p">(</span><span class="kt">double</span> <span class="n">d</span><span class="p">,</span> <span class="kt">double</span> <span class="n">target</span><span class="p">,</span> <span class="kt">int</span> <span class="n">distance</span><span class="p">,</span> <span class="kt">int</span> <span class="n">offset</span><span class="p">,</span> <span class="kt">int</span> <span class="n">width</span><span class="p">)</span> <span class="p">{</span>
+    <span class="k">if</span> <span class="p">(</span><span class="n">width</span> <span class="o">&lt;=</span> <span class="mi">0</span><span class="p">)</span> <span class="k">return</span> <span class="n">d</span><span class="p">;</span>
+    <span class="k">const</span> <span class="kt">double</span> <span class="n">t</span> <span class="o">=</span> <span class="kt">double</span><span class="p">(</span><span class="n">distance</span> <span class="o">-</span> <span class="n">offset</span><span class="p">)</span> <span class="o">/</span> <span class="n">width</span><span class="p">;</span>
+    <span class="k">return</span> <span class="n">mix</span><span class="p">(</span><span class="n">target</span><span class="p">,</span> <span class="n">d</span><span class="p">,</span> <span class="n">std</span><span class="o">::</span><span class="n">clamp</span><span class="p">(</span><span class="n">t</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">));</span>
+<span class="p">}</span>
+<span class="kt">double</span> <span class="nf">landscape</span><span class="p">(</span><span class="n">U32</span> <span class="n">seed</span><span class="p">,</span> <span class="kt">int</span> <span class="n">x</span><span class="p">,</span> <span class="kt">int</span> <span class="n">y</span><span class="p">,</span> <span class="kt">int</span> <span class="n">z</span><span class="p">)</span> <span class="p">{</span>
+    <span class="k">const</span> <span class="kt">double</span> <span class="n">continent</span> <span class="o">=</span> <span class="n">field</span><span class="p">(</span><span class="n">seed</span><span class="p">,</span> <span class="n">x</span><span class="p">,</span> <span class="n">z</span><span class="p">,</span> <span class="mi">64</span><span class="p">);</span>
+    <span class="k">const</span> <span class="kt">double</span> <span class="n">erosion</span> <span class="o">=</span> <span class="n">field</span><span class="p">(</span><span class="n">seed</span> <span class="o">+</span> <span class="mi">1</span><span class="p">,</span> <span class="n">x</span><span class="p">,</span> <span class="n">z</span><span class="p">,</span> <span class="mi">32</span><span class="p">);</span>
+    <span class="k">const</span> <span class="kt">double</span> <span class="n">ridge</span> <span class="o">=</span> <span class="n">field</span><span class="p">(</span><span class="n">seed</span> <span class="o">+</span> <span class="mi">2</span><span class="p">,</span> <span class="n">x</span><span class="p">,</span> <span class="n">z</span><span class="p">,</span> <span class="mi">16</span><span class="p">);</span>
+    <span class="k">const</span> <span class="kt">double</span> <span class="n">offset</span> <span class="o">=</span> <span class="o">-</span><span class="mf">0.5</span> <span class="o">+</span> <span class="mf">0.24</span> <span class="o">*</span> <span class="n">smooth</span><span class="p">(</span><span class="mf">0.5</span> <span class="o">+</span> <span class="n">continent</span> <span class="o">*</span> <span class="mf">0.5</span><span class="p">);</span>
+    <span class="k">const</span> <span class="kt">double</span> <span class="n">factor</span> <span class="o">=</span> <span class="mf">1.2</span> <span class="o">-</span> <span class="mf">0.4</span> <span class="o">*</span> <span class="n">erosion</span><span class="p">;</span>
+    <span class="k">const</span> <span class="kt">double</span> <span class="n">jagged</span> <span class="o">=</span> <span class="mf">0.08</span> <span class="o">*</span> <span class="p">(</span><span class="n">ridge</span> <span class="o">&lt;</span> <span class="mi">0</span> <span class="o">?</span> <span class="n">ridge</span> <span class="o">*</span> <span class="mf">0.5</span> <span class="o">:</span> <span class="n">ridge</span><span class="p">);</span>
+    <span class="k">const</span> <span class="kt">double</span> <span class="n">depth</span> <span class="o">=</span> <span class="mf">1.5</span> <span class="o">-</span> <span class="mf">3.0</span> <span class="o">*</span> <span class="p">(</span><span class="n">y</span> <span class="o">-</span> <span class="n">MinY</span><span class="p">)</span> <span class="o">/</span> <span class="n">H</span> <span class="o">+</span> <span class="n">offset</span><span class="p">;</span>
+    <span class="k">const</span> <span class="kt">double</span> <span class="n">d</span> <span class="o">=</span> <span class="p">(</span><span class="n">depth</span> <span class="o">+</span> <span class="n">jagged</span><span class="p">)</span> <span class="o">*</span> <span class="n">factor</span><span class="p">;</span>
+    <span class="kt">double</span> <span class="n">result</span> <span class="o">=</span> <span class="p">(</span><span class="n">d</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="o">?</span> <span class="mi">4</span> <span class="o">*</span> <span class="n">d</span> <span class="o">:</span> <span class="n">d</span><span class="p">)</span> <span class="o">+</span> <span class="mf">0.16</span> <span class="o">*</span> <span class="n">value</span><span class="p">(</span><span class="n">seed</span> <span class="o">+</span> <span class="mi">3</span><span class="p">,</span> <span class="n">x</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">z</span><span class="p">);</span>
+    <span class="n">result</span> <span class="o">=</span> <span class="n">slide</span><span class="p">(</span><span class="n">result</span><span class="p">,</span> <span class="o">-</span><span class="mf">0.08</span><span class="p">,</span> <span class="p">(</span><span class="n">EndY</span> <span class="o">-</span> <span class="n">y</span><span class="p">)</span> <span class="o">/</span> <span class="mi">8</span><span class="p">,</span> <span class="mi">8</span><span class="p">,</span> <span class="mi">2</span><span class="p">);</span>
+    <span class="k">return</span> <span class="n">slide</span><span class="p">(</span><span class="n">result</span><span class="p">,</span> <span class="mf">0.12</span><span class="p">,</span> <span class="p">(</span><span class="n">y</span> <span class="o">-</span> <span class="n">MinY</span><span class="p">)</span> <span class="o">/</span> <span class="mi">8</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">3</span><span class="p">);</span>
+<span class="p">}</span>
+<span class="kt">double</span> <span class="nf">slope</span><span class="p">(</span><span class="n">U32</span><span class="p">,</span> <span class="kt">int</span> <span class="n">x</span><span class="p">,</span> <span class="kt">int</span> <span class="n">y</span><span class="p">,</span> <span class="kt">int</span> <span class="n">z</span><span class="p">)</span> <span class="p">{</span>
+    <span class="k">return</span> <span class="p">(</span><span class="mf">92.0</span> <span class="o">-</span> <span class="n">x</span> <span class="o">-</span> <span class="n">y</span> <span class="o">-</span> <span class="n">z</span><span class="p">)</span> <span class="o">/</span> <span class="mf">8.0</span><span class="p">;</span>
+<span class="p">}</span>
+<span class="k">using</span> <span class="n">Sampler</span> <span class="o">=</span> <span class="kt">double</span> <span class="p">(</span><span class="o">*</span><span class="p">)(</span><span class="n">U32</span><span class="p">,</span> <span class="kt">int</span><span class="p">,</span> <span class="kt">int</span><span class="p">,</span> <span class="kt">int</span><span class="p">);</span>
+</code></pre></div></div>
+
+<p><code class="language-plaintext highlighter-rouge">smooth</code> 是端点斜率为零的三次曲线。代码里的地貌系数和哈希是实验选值，<code class="language-plaintext highlighter-rouge">landscape</code> 仅在世界高度范围内取样。先让 <code class="language-plaintext highlighter-rouge">slope</code> 通过所有接缝检查，再打开随机地貌。这样坐标错误就不会藏进自然起伏中。</p>
+
+<h2 id="4-共享切面与逐格插值">4. 共享切面与逐格插值</h2>
+
+<h3 id="41-网格间距与双切面缓存">4.1 网格间距与双切面缓存</h3>
+
+<p>普通地形的水平、垂直尺寸参数为 1、2，以 4 格为单位。一个密度单元沿 X、Y、Z 分别覆盖 4、8、4 格。高度 384 的区块有 98,304 个方块位置，三个方向分成 4、48、4 个间隔。两端都要采样，一个标量场共有 <code class="language-plaintext highlighter-rouge">5 × 49 × 5 = 1,225</code> 个角点。</p>
+
+<p>沿 X 走时，一次只读相邻的两张 YZ 切面。走完当前单元，把右切面换到左边，另一张数组用来填新切面。每张有 245 个值，两个双精度数组占 3,920 字节，另需区块输出、其他噪声场和材料缓存。节省的是昂贵的采样和中间存储，98,304 个位置仍要分别选材料。</p>
+
+<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>A 的密度格点       0       4       8      12      16
+                                         [ 左  |  右 ]
+B 的密度格点                                     16      20      24      28      32
+                                                 [ 左  |  右 ]
+实际方块归属        A 写入 [0,16)                 B 写入 [16,32)
+</code></pre></div></div>
+
+<h3 id="42-边界两侧的八个角点">4.2 边界两侧的八个角点</h3>
+
+<p>P 位于 <code class="language-plaintext highlighter-rouge">x = 12～16</code>、<code class="language-plaintext highlighter-rouge">y = 64～72</code>、<code class="language-plaintext highlighter-rouge">z = 8～12</code> 的单元中。相对坐标 <code class="language-plaintext highlighter-rouge">(u,v,w) = (3/4,3/8,1/4)</code>。把八个角点的世界坐标代入 <code class="language-plaintext highlighter-rouge">slope</code> 就得到这张表。</p>
 
 <table>
   <thead>
     <tr>
-      <th>采样高度</th>
+      <th>高度</th>
       <th style="text-align: right">x=12，z=8</th>
       <th style="text-align: right">x=16，z=8</th>
       <th style="text-align: right">x=12，z=12</th>
@@ -385,21 +445,21 @@ tags:
   </thead>
   <tbody>
     <tr>
-      <td>y=64</td>
+      <td>64</td>
       <td style="text-align: right">1</td>
       <td style="text-align: right">0.5</td>
       <td style="text-align: right">0.5</td>
       <td style="text-align: right">0</td>
     </tr>
     <tr>
-      <td>y=72</td>
+      <td>72</td>
       <td style="text-align: right">0</td>
       <td style="text-align: right">−0.5</td>
       <td style="text-align: right">−0.5</td>
       <td style="text-align: right">−1</td>
     </tr>
     <tr>
-      <td>插到 y=67</td>
+      <td>沿 Y 插到 67</td>
       <td style="text-align: right">0.625</td>
       <td style="text-align: right">0.125</td>
       <td style="text-align: right">0.125</td>
@@ -408,125 +468,210 @@ tags:
   </tbody>
 </table>
 
-<p>沿一个方向插值只用 <code class="language-plaintext highlighter-rouge">a + (b − a) × t</code>。按 <code class="language-plaintext highlighter-rouge">MiniBlock2/NewBiomes/NoiseInterpolator.cpp:64 UpdateForY</code> 及后两个函数的顺序来算。</p>
+<p>接着沿 X 插值，靠近 <code class="language-plaintext highlighter-rouge">z = 8</code> 的一对得到 0.25，靠近 <code class="language-plaintext highlighter-rouge">z = 12</code> 的一对得到 −0.25。沿 Z 再走四分之一，P 得到 0.125。Q 在公共面上，只用第二和第四列，结果恰好为 0。把 Q 下移到 66，密度回到 0.125。把 P 上移到 68，密度降为 0。</p>
 
-<ol>
-  <li>沿 Y 用 <code class="language-plaintext highlighter-rouge">3/8</code>，得到表格最后一行。第一列是 <code class="language-plaintext highlighter-rouge">1 + (0 − 1) × 3/8 = 0.625</code>。</li>
-  <li>沿 X 用 <code class="language-plaintext highlighter-rouge">3/4</code>。靠近 z=8 的一对降到 0.25，靠近 z=12 的一对降到 −0.25。</li>
-  <li>沿 Z 用 <code class="language-plaintext highlighter-rouge">1/4</code>，得到 <code class="language-plaintext highlighter-rouge">P = 0.25 + (−0.25 − 0.25) × 1/4 = 0.125</code>。</li>
-</ol>
+<p><strong>要查接缝，在 x 等于 16 的同一张面上比较。</strong> 从 A 延伸到 <code class="language-plaintext highlighter-rouge">u = 1</code>，与从 B 取 <code class="language-plaintext highlighter-rouge">u = 0</code> 应得到相同的 Q。拿 P 的 0.125 和 Q 的 0 作比较，会把自然坡度误判为接缝。浮点插值还应固定运算顺序，端点直接返回原值，避免 <code class="language-plaintext highlighter-rouge">a + (b − a)</code> 在舍入后偏离 b。</p>
 
-<p>再往右一格到 Q。它正好落在 x=16 的公共切面上，只需要看表里的第二、第四列。沿 Z 插值，<code class="language-plaintext highlighter-rouge">Q = 0.125 + (−0.375 − 0.125) × 1/4 = 0</code>。把 P 向上移一格到 y=68，密度也降到 0。</p>
+<h3 id="43-整列填充与接缝检测">4.3 整列填充与接缝检测</h3>
 
-<p><strong>检查接缝时，对比的是同一世界坐标。</strong> A 的最后一个单元只写 x=12 到 15。把它的公式延伸到 <code class="language-plaintext highlighter-rouge">u = 1</code> 可以算出边界值，实际写入 Q 的是 B 的第一个单元，取 <code class="language-plaintext highlighter-rouge">u = 0</code>。如果两侧在 x=16 取到相同的四个角点，就会算出相同的边界值。直接拿 x=15 的 P 和 x=16 的 Q 要求相等，会把这段正常的坡度也报成错误。</p>
+<p><code class="language-plaintext highlighter-rouge">slice</code> 用世界坐标填面。<code class="language-plaintext highlighter-rouge">density</code> 从两张面各读四个数，按 Y、X、Z 的顺序插值。<code class="language-plaintext highlighter-rouge">fill</code> 只写当前区块，材料函数由调用者传入。最后一轮只采样右边界，没有越界写入下一块。</p>
 
-<h2 id="5-密度如何变成石头水草皮与洞穴">5. 密度如何变成石头、水、草皮与洞穴</h2>
+<div class="language-cpp highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="k">constexpr</span> <span class="kt">int</span> <span class="n">DX</span> <span class="o">=</span> <span class="mi">4</span><span class="p">,</span> <span class="n">DY</span> <span class="o">=</span> <span class="mi">8</span><span class="p">,</span> <span class="n">NX</span> <span class="o">=</span> <span class="n">W</span> <span class="o">/</span> <span class="n">DX</span><span class="p">,</span> <span class="n">NY</span> <span class="o">=</span> <span class="n">H</span> <span class="o">/</span> <span class="n">DY</span><span class="p">;</span>
+<span class="k">static_assert</span><span class="p">(</span><span class="n">W</span> <span class="o">%</span> <span class="n">DX</span> <span class="o">==</span> <span class="mi">0</span> <span class="o">&amp;&amp;</span> <span class="n">H</span> <span class="o">%</span> <span class="n">DY</span> <span class="o">==</span> <span class="mi">0</span> <span class="o">&amp;&amp;</span> <span class="n">MinY</span> <span class="o">%</span> <span class="n">DY</span> <span class="o">==</span> <span class="mi">0</span><span class="p">);</span>
+<span class="k">using</span> <span class="n">Plane</span> <span class="o">=</span> <span class="n">std</span><span class="o">::</span><span class="n">array</span><span class="o">&lt;</span><span class="kt">double</span><span class="p">,</span> <span class="p">(</span><span class="n">NY</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span> <span class="o">*</span> <span class="p">(</span><span class="n">NX</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span><span class="o">&gt;</span><span class="p">;</span>
+<span class="kt">int</span> <span class="nf">slot</span><span class="p">(</span><span class="kt">int</span> <span class="n">y</span><span class="p">,</span> <span class="kt">int</span> <span class="n">z</span><span class="p">)</span> <span class="p">{</span> <span class="k">return</span> <span class="n">y</span> <span class="o">*</span> <span class="p">(</span><span class="n">NX</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span> <span class="o">+</span> <span class="n">z</span><span class="p">;</span> <span class="p">}</span>
 
-<p>刚算出的 P 为正，Q 恰好为零。若把零直接判成空气，在湖底就会得到一片没有水的空洞。这里还缺两个问题。空隙里有什么？岩石露出来之后，表面要换成什么？</p>
+<span class="kt">void</span> <span class="nf">slice</span><span class="p">(</span><span class="n">Plane</span><span class="o">&amp;</span> <span class="n">out</span><span class="p">,</span> <span class="kt">int</span> <span class="n">x</span><span class="p">,</span> <span class="kt">int</span> <span class="n">baseZ</span><span class="p">,</span> <span class="n">Sampler</span> <span class="n">sample</span><span class="p">,</span> <span class="n">U32</span> <span class="n">seed</span><span class="p">)</span> <span class="p">{</span>
+    <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">j</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">j</span> <span class="o">&lt;=</span> <span class="n">NY</span><span class="p">;</span> <span class="o">++</span><span class="n">j</span><span class="p">)</span>
+        <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">k</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">k</span> <span class="o">&lt;=</span> <span class="n">NX</span><span class="p">;</span> <span class="o">++</span><span class="n">k</span><span class="p">)</span> <span class="p">{</span>
+            <span class="kt">double</span> <span class="n">d</span> <span class="o">=</span> <span class="n">sample</span><span class="p">(</span><span class="n">seed</span><span class="p">,</span> <span class="n">x</span><span class="p">,</span> <span class="n">MinY</span> <span class="o">+</span> <span class="n">j</span> <span class="o">*</span> <span class="n">DY</span><span class="p">,</span> <span class="n">baseZ</span> <span class="o">+</span> <span class="n">k</span> <span class="o">*</span> <span class="n">DX</span><span class="p">);</span>
+            <span class="n">check</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">isfinite</span><span class="p">(</span><span class="n">d</span><span class="p">),</span> <span class="s">"invalid density"</span><span class="p">);</span>
+            <span class="n">out</span><span class="p">[</span><span class="n">slot</span><span class="p">(</span><span class="n">j</span><span class="p">,</span> <span class="n">k</span><span class="p">)]</span> <span class="o">=</span> <span class="n">d</span><span class="p">;</span>
+        <span class="p">}</span>
+<span class="p">}</span>
+<span class="kt">double</span> <span class="nf">density</span><span class="p">(</span><span class="k">const</span> <span class="n">Plane</span><span class="o">&amp;</span> <span class="n">left</span><span class="p">,</span> <span class="k">const</span> <span class="n">Plane</span><span class="o">&amp;</span> <span class="n">right</span><span class="p">,</span> <span class="kt">int</span> <span class="n">j</span><span class="p">,</span> <span class="kt">int</span> <span class="n">k</span><span class="p">,</span>
+               <span class="kt">double</span> <span class="n">u</span><span class="p">,</span> <span class="kt">double</span> <span class="n">v</span><span class="p">,</span> <span class="kt">double</span> <span class="n">w</span><span class="p">)</span> <span class="p">{</span>
+    <span class="k">auto</span> <span class="n">column</span> <span class="o">=</span> <span class="p">[</span><span class="o">&amp;</span><span class="p">](</span><span class="k">const</span> <span class="n">Plane</span><span class="o">&amp;</span> <span class="n">p</span><span class="p">,</span> <span class="kt">int</span> <span class="n">z</span><span class="p">)</span> <span class="p">{</span>
+        <span class="k">return</span> <span class="n">mix</span><span class="p">(</span><span class="n">p</span><span class="p">[</span><span class="n">slot</span><span class="p">(</span><span class="n">j</span><span class="p">,</span> <span class="n">z</span><span class="p">)],</span> <span class="n">p</span><span class="p">[</span><span class="n">slot</span><span class="p">(</span><span class="n">j</span> <span class="o">+</span> <span class="mi">1</span><span class="p">,</span> <span class="n">z</span><span class="p">)],</span> <span class="n">v</span><span class="p">);</span>
+    <span class="p">};</span>
+    <span class="k">auto</span> <span class="n">alongX</span> <span class="o">=</span> <span class="p">[</span><span class="o">&amp;</span><span class="p">](</span><span class="kt">int</span> <span class="n">z</span><span class="p">)</span> <span class="p">{</span>
+        <span class="k">return</span> <span class="n">mix</span><span class="p">(</span><span class="n">column</span><span class="p">(</span><span class="n">left</span><span class="p">,</span> <span class="n">z</span><span class="p">),</span> <span class="n">column</span><span class="p">(</span><span class="n">right</span><span class="p">,</span> <span class="n">z</span><span class="p">),</span> <span class="n">u</span><span class="p">);</span>
+    <span class="p">};</span>
+    <span class="k">return</span> <span class="nf">mix</span><span class="p">(</span><span class="n">alongX</span><span class="p">(</span><span class="n">k</span><span class="p">),</span> <span class="n">alongX</span><span class="p">(</span><span class="n">k</span> <span class="o">+</span> <span class="mi">1</span><span class="p">),</span> <span class="n">w</span><span class="p">);</span>
+<span class="p">}</span>
 
-<h3 id="51-含水层如何决定留空填水或保留岩壁">5.1 含水层如何决定留空、填水或保留岩壁</h3>
+<span class="k">template</span><span class="o">&lt;</span><span class="k">class</span> <span class="nc">Material</span><span class="p">&gt;</span>
+<span class="n">Chunk</span> <span class="nf">fill</span><span class="p">(</span><span class="n">Key</span> <span class="n">key</span><span class="p">,</span> <span class="n">U32</span> <span class="n">seed</span><span class="p">,</span> <span class="n">Sampler</span> <span class="n">sample</span><span class="p">,</span> <span class="n">Material</span> <span class="n">material</span><span class="p">)</span> <span class="p">{</span>
+    <span class="k">const</span> <span class="kt">int</span> <span class="n">x0</span> <span class="o">=</span> <span class="n">key</span><span class="p">.</span><span class="n">first</span> <span class="o">*</span> <span class="n">W</span><span class="p">,</span> <span class="n">z0</span> <span class="o">=</span> <span class="n">key</span><span class="p">.</span><span class="n">second</span> <span class="o">*</span> <span class="n">W</span><span class="p">;</span>
+    <span class="n">Chunk</span> <span class="n">c</span><span class="p">;</span>
+    <span class="n">Plane</span> <span class="n">planes</span><span class="p">[</span><span class="mi">2</span><span class="p">];</span>
+    <span class="n">slice</span><span class="p">(</span><span class="n">planes</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">x0</span><span class="p">,</span> <span class="n">z0</span><span class="p">,</span> <span class="n">sample</span><span class="p">,</span> <span class="n">seed</span><span class="p">);</span>
+    <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">i</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">i</span> <span class="o">&lt;</span> <span class="n">NX</span><span class="p">;</span> <span class="o">++</span><span class="n">i</span><span class="p">)</span> <span class="p">{</span>
+        <span class="k">const</span> <span class="n">Plane</span><span class="o">&amp;</span> <span class="n">a</span> <span class="o">=</span> <span class="n">planes</span><span class="p">[</span><span class="n">i</span> <span class="o">%</span> <span class="mi">2</span><span class="p">];</span>
+        <span class="n">Plane</span><span class="o">&amp;</span> <span class="n">b</span> <span class="o">=</span> <span class="n">planes</span><span class="p">[(</span><span class="n">i</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span> <span class="o">%</span> <span class="mi">2</span><span class="p">];</span>
+        <span class="n">slice</span><span class="p">(</span><span class="n">b</span><span class="p">,</span> <span class="n">x0</span> <span class="o">+</span> <span class="p">(</span><span class="n">i</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span> <span class="o">*</span> <span class="n">DX</span><span class="p">,</span> <span class="n">z0</span><span class="p">,</span> <span class="n">sample</span><span class="p">,</span> <span class="n">seed</span><span class="p">);</span>
+        <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">k</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">k</span> <span class="o">&lt;</span> <span class="n">NX</span><span class="p">;</span> <span class="o">++</span><span class="n">k</span><span class="p">)</span>
+            <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">j</span> <span class="o">=</span> <span class="n">NY</span> <span class="o">-</span> <span class="mi">1</span><span class="p">;</span> <span class="n">j</span> <span class="o">&gt;=</span> <span class="mi">0</span><span class="p">;</span> <span class="o">--</span><span class="n">j</span><span class="p">)</span>
+                <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">dy</span> <span class="o">=</span> <span class="n">DY</span> <span class="o">-</span> <span class="mi">1</span><span class="p">;</span> <span class="n">dy</span> <span class="o">&gt;=</span> <span class="mi">0</span><span class="p">;</span> <span class="o">--</span><span class="n">dy</span><span class="p">)</span>
+                    <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">dx</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">dx</span> <span class="o">&lt;</span> <span class="n">DX</span><span class="p">;</span> <span class="o">++</span><span class="n">dx</span><span class="p">)</span>
+                        <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">dz</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">dz</span> <span class="o">&lt;</span> <span class="n">DX</span><span class="p">;</span> <span class="o">++</span><span class="n">dz</span><span class="p">)</span> <span class="p">{</span>
+                            <span class="kt">int</span> <span class="n">x</span> <span class="o">=</span> <span class="n">i</span> <span class="o">*</span> <span class="n">DX</span> <span class="o">+</span> <span class="n">dx</span><span class="p">,</span> <span class="n">y</span> <span class="o">=</span> <span class="n">MinY</span> <span class="o">+</span> <span class="n">j</span> <span class="o">*</span> <span class="n">DY</span> <span class="o">+</span> <span class="n">dy</span><span class="p">;</span>
+                            <span class="kt">int</span> <span class="n">z</span> <span class="o">=</span> <span class="n">k</span> <span class="o">*</span> <span class="n">DX</span> <span class="o">+</span> <span class="n">dz</span><span class="p">;</span>
+                            <span class="kt">double</span> <span class="n">d</span> <span class="o">=</span> <span class="n">density</span><span class="p">(</span><span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">j</span><span class="p">,</span> <span class="n">k</span><span class="p">,</span> <span class="kt">double</span><span class="p">(</span><span class="n">dx</span><span class="p">)</span> <span class="o">/</span> <span class="n">DX</span><span class="p">,</span>
+                                               <span class="kt">double</span><span class="p">(</span><span class="n">dy</span><span class="p">)</span> <span class="o">/</span> <span class="n">DY</span><span class="p">,</span> <span class="kt">double</span><span class="p">(</span><span class="n">dz</span><span class="p">)</span> <span class="o">/</span> <span class="n">DX</span><span class="p">);</span>
+                            <span class="n">c</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">z</span><span class="p">)</span> <span class="o">=</span> <span class="n">material</span><span class="p">(</span><span class="n">x0</span> <span class="o">+</span> <span class="n">x</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">z0</span> <span class="o">+</span> <span class="n">z</span><span class="p">,</span> <span class="n">d</span><span class="p">);</span>
+                        <span class="p">}</span>
+    <span class="p">}</span>
+    <span class="k">return</span> <span class="n">c</span><span class="p">;</span>
+<span class="p">}</span>
+</code></pre></div></div>
 
-<p><code class="language-plaintext highlighter-rouge">MiniBlock2/NewBiomes/BlockStateFilter.cpp:26 Execute</code> 取得插值结果，按普通地形配置乘以 0.65，再用 <code class="language-plaintext highlighter-rouge">Squeeze</code> 压缩。启用细管状洞穴时，函数还会按阈值检查两组脊线噪声，取较小的密度。默认普通地形关闭了这条洞穴分支。</p>
+<p><code class="language-plaintext highlighter-rouge">slot</code> 的 Y 是从底部开始的采样点编号。世界高度 64 对应 <code class="language-plaintext highlighter-rouge">(64 + 64) / 8 = 16</code>，直接拿 64 当数组行号会越界。若改成不整除单元高度的世界，必须补尾单元并裁剪写入范围，或在装配时拒绝这种配置。实验用静态断言选择后者。</p>
 
-<p>随后进入 <code class="language-plaintext highlighter-rouge">MiniBlock2/NewBiomes/Aquifer.cpp:691 ComputeSubstanceFast</code>。快速路径依赖预计算的含水层网格，还没准备好时回退到 <code class="language-plaintext highlighter-rouge">ComputeSubstance</code>。下面沿快速路径看几次决定材料的判断。</p>
+<p>验证时从 A 和 B 的原点独立生成两份边界数组，逐个比较 245 个样本。再单独检查 <code class="language-plaintext highlighter-rouge">fill</code> 写出的整区块与解析斜面是否一致。第一项查两侧输入，第二项查单元切换和数组寻址。两侧都错用同一个偏移量时，只做第一项抓不到错误。</p>
+
+<h2 id="5-从岩石到地表">5. 从岩石到地表</h2>
+
+<h3 id="51-密度压缩与含水层">5.1 密度压缩与含水层</h3>
+
+<p>密度为零只说明基础岩石判定没有通过。把 Q 放到湖底，如果零值一律写成空气，水面下面就会缺水。参考路径先把插值结果乘 0.65，限制到 <code class="language-plaintext highlighter-rouge">[−1,1]</code>，再计算 <code class="language-plaintext highlighter-rouge">v / 2 − v³ / 24</code>。该函数在区间内单调且保持符号，改变压缩系数会改变压力项能否翻转结果。</p>
+
+<p>含水层在空隙中选择介质。快速路径从预计算网格取四个候选中心，按到当前格的距离平方排序。缓存未就绪时改为现场计算。每个中心提供流体类型和液面。相邻中心的液面不同，交界处可能需要一层岩壁，防止两个水体直接连通。</p>
 
 <table>
   <thead>
     <tr>
-      <th>条件</th>
-      <th>函数返回</th>
-      <th>对当前格的影响</th>
+      <th>判定顺序</th>
+      <th>所需信息</th>
+      <th>材料或后续动作</th>
     </tr>
   </thead>
   <tbody>
     <tr>
-      <td>压缩后密度大于 0</td>
-      <td><code class="language-plaintext highlighter-rouge">g_UnloadBlock</code></td>
-      <td>上层采用默认岩石</td>
+      <td>压缩后密度大于零</td>
+      <td>基础岩石</td>
+      <td>返回“用默认方块”标记，调用者将它换成石头</td>
     </tr>
     <tr>
-      <td>密度不大于 0，命中全局熔岩层</td>
-      <td>熔岩</td>
-      <td>直接填入熔岩</td>
+      <td>非正密度命中全局熔岩层</td>
+      <td>全局流体选择</td>
+      <td>写熔岩</td>
     </tr>
     <tr>
-      <td>最近的含水层中心占优，其他中心影响很小</td>
-      <td>最近中心在当前 Y 的状态</td>
-      <td>低于当地液面的格子有液体，液面以上可以是空气</td>
+      <td>最近中心占优</td>
+      <td>最近中心的液面和当前 Y</td>
+      <td>取该中心的水、熔岩或空气</td>
     </tr>
     <tr>
-      <td>多个中心交界，密度加上压力项大于 0</td>
-      <td><code class="language-plaintext highlighter-rouge">g_UnloadBlock</code></td>
-      <td>留下隔开不同水体的岩壁</td>
+      <td>水的下一格是全局熔岩</td>
+      <td>当前介质与下方介质</td>
+      <td>保留水，登记后续流体更新</td>
+    </tr>
+    <tr>
+      <td>多个中心相互影响</td>
+      <td>中心相似度、界面压力、压缩后密度</td>
+      <td>任一有效压力项加密度大于零时保留岩壁，否则沿用流体选择</td>
     </tr>
   </tbody>
 </table>
 
-<p>这里的 <code class="language-plaintext highlighter-rouge">g_UnloadBlock</code> 是个约定值。<code class="language-plaintext highlighter-rouge">MiniBlock2/NewBiomes/NoiseTerrainBuilder.cpp:23 ExecuteBaseNoise</code> 的调用方会把它换成配置里的默认方块。把这个返回值误读成“卸载”或“挖空”，恰好会把结果看反。</p>
+<p>第一行的返回值在某些实现里和“未加载”共用一个特殊对象。这里的消费者会把它替换成默认岩石。若只打印返回对象的名字，最实心的部分反而像是整片缺块。</p>
 
-<p>回到山坡。P 的正值经过压缩仍为正，先填石头。Q 的密度为零，假设最近含水层在 y=67 处给出空气，且没有压力项让它保留岩壁，Q 才会留空。用同一组角点算 <code class="language-plaintext highlighter-rouge">(16, 66, 9)</code>，密度为 0.125，于是 B 的地面比 A 低一格。这里明确了最初那幅剖面成立的条件。</p>
+<p>实验把局部液面和有效压力作为显式输入，便于单独验证阈值。<code class="language-plaintext highlighter-rouge">material</code> 是通常的固定水面，<code class="language-plaintext highlighter-rouge">choose</code> 可以把同一个样本放到不同含水条件下。这里的水位是第一个无水高度。</p>
 
-<p>填充过程把非空气方块写入临时区块。<code class="language-plaintext highlighter-rouge">MiniBlock2/Core/NativeChunk.cpp:22 SetBlockState</code> 同步更新遮光和降水高度图。含水层要求后续更新且当前格是流体时，<code class="language-plaintext highlighter-rouge">DoFill</code> 还会给这个位置做标记，留给区块装入世界后的处理。</p>
+<div class="language-cpp highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="kt">double</span> <span class="nf">squeeze</span><span class="p">(</span><span class="kt">double</span> <span class="n">d</span><span class="p">)</span> <span class="p">{</span>
+    <span class="k">const</span> <span class="kt">double</span> <span class="n">v</span> <span class="o">=</span> <span class="n">std</span><span class="o">::</span><span class="n">clamp</span><span class="p">(</span><span class="n">d</span> <span class="o">*</span> <span class="mf">0.65</span><span class="p">,</span> <span class="o">-</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">);</span>
+    <span class="k">return</span> <span class="n">v</span> <span class="o">/</span> <span class="mi">2</span> <span class="o">-</span> <span class="n">v</span> <span class="o">*</span> <span class="n">v</span> <span class="o">*</span> <span class="n">v</span> <span class="o">/</span> <span class="mi">24</span><span class="p">;</span>
+<span class="p">}</span>
+<span class="n">Tile</span> <span class="nf">choose</span><span class="p">(</span><span class="kt">int</span> <span class="n">y</span><span class="p">,</span> <span class="kt">double</span> <span class="n">d</span><span class="p">,</span> <span class="kt">int</span> <span class="n">waterLine</span><span class="p">,</span> <span class="kt">double</span> <span class="n">pressure</span><span class="p">)</span> <span class="p">{</span>
+    <span class="k">const</span> <span class="kt">double</span> <span class="n">base</span> <span class="o">=</span> <span class="n">squeeze</span><span class="p">(</span><span class="n">d</span><span class="p">);</span>
+    <span class="k">if</span> <span class="p">(</span><span class="n">base</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span> <span class="k">return</span> <span class="n">Rock</span><span class="p">;</span>
+    <span class="k">if</span> <span class="p">(</span><span class="n">y</span> <span class="o">&lt;</span> <span class="o">-</span><span class="mi">54</span><span class="p">)</span> <span class="k">return</span> <span class="n">Lava</span><span class="p">;</span>
+    <span class="k">if</span> <span class="p">(</span><span class="n">base</span> <span class="o">+</span> <span class="n">pressure</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span> <span class="k">return</span> <span class="n">Rock</span><span class="p">;</span>
+    <span class="k">return</span> <span class="n">y</span> <span class="o">&lt;</span> <span class="n">waterLine</span> <span class="o">?</span> <span class="n">Water</span> <span class="o">:</span> <span class="n">Air</span><span class="p">;</span>
+<span class="p">}</span>
+<span class="n">Tile</span> <span class="nf">material</span><span class="p">(</span><span class="kt">int</span><span class="p">,</span> <span class="kt">int</span> <span class="n">y</span><span class="p">,</span> <span class="kt">int</span><span class="p">,</span> <span class="kt">double</span> <span class="n">d</span><span class="p">)</span> <span class="p">{</span> <span class="k">return</span> <span class="n">choose</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="n">d</span><span class="p">,</span> <span class="mi">63</span><span class="p">,</span> <span class="mi">0</span><span class="p">);</span> <span class="p">}</span>
+</code></pre></div></div>
 
-<h3 id="52-地表覆盖和洞穴雕刻各在哪一步生效">5.2 地表覆盖和洞穴雕刻各在哪一步生效</h3>
+<p>P 的正值经压缩仍为正。Q 在 67，液面为 63、压力为零时是空气。把水位调到 68，Q 变成水。保持水位为 68 再给正压力 0.01，Q 就成了岩壁。这个对照刻意固定了几何，只改介质条件。</p>
 
-<p><code class="language-plaintext highlighter-rouge">MiniBlock2/NewBiomes/NoiseTerrainBuilder.cpp:112 Process</code> 在 <code class="language-plaintext highlighter-rouge">DoFill</code> 完成后立刻调用 <code class="language-plaintext highlighter-rouge">BuildSurface</code>。此时整列岩石和水已经可读，地表规则才能分辨岸坡和水底。</p>
+<h3 id="52-覆土积水与基岩">5.2 覆土、积水与基岩</h3>
 
-<p><code class="language-plaintext highlighter-rouge">MiniBlock2/NewBiomes/SurfaceSystem.cpp:92 BuildSurface</code> 从每列顶部向下扫描。遇到空气，重置连续石层深度和水面记录。第一次遇到水，记下该格的 Y 加一。遇到适用高度范围内的默认岩石，就用当前群系、石层深度和水面记录执行地表规则。</p>
+<p>临时区块收下非空气方块时，同步维护遮光和降水高度图。含水层要求后续更新且当前格是流体时，另外登记坐标。地表扫描必须等整列可读，才能区分岸边和水底。</p>
 
-<p>以 <code class="language-plaintext highlighter-rouge">MiniBlock2/NewBiomes/DefaultTerrainSurfaceRule.cpp:12 Apply</code> 为例，假设群系顶层是草皮，填充层是泥土，<code class="language-plaintext highlighter-rouge">FillDepth = 2</code>，且这些位置都允许覆盖。</p>
+<p>从上向下扫描，遇到空气就重置连续岩层深度与水面记录。第一次碰到水，记下 <code class="language-plaintext highlighter-rouge">水格 Y + 1</code>。遇到允许覆盖的默认岩石，按当前群系、石层深度和水面选择材料。实验限定一组草皮和泥土，所有岩层都允许覆盖，底部另有基岩规则。</p>
+
+<div class="language-cpp highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="kt">void</span> <span class="nf">cover</span><span class="p">(</span><span class="n">Chunk</span><span class="o">&amp;</span> <span class="n">c</span><span class="p">,</span> <span class="n">Key</span> <span class="n">key</span><span class="p">,</span> <span class="n">U32</span> <span class="n">seed</span><span class="p">,</span> <span class="kt">int</span> <span class="n">fillDepth</span> <span class="o">=</span> <span class="mi">2</span><span class="p">)</span> <span class="p">{</span>
+    <span class="n">check</span><span class="p">(</span><span class="mi">0</span> <span class="o">&lt;=</span> <span class="n">fillDepth</span> <span class="o">&amp;&amp;</span> <span class="n">fillDepth</span> <span class="o">&lt;=</span> <span class="n">H</span><span class="p">,</span> <span class="s">"fill depth"</span><span class="p">);</span>
+    <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">z</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">z</span> <span class="o">&lt;</span> <span class="n">W</span><span class="p">;</span> <span class="o">++</span><span class="n">z</span><span class="p">)</span>
+        <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">x</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">x</span> <span class="o">&lt;</span> <span class="n">W</span><span class="p">;</span> <span class="o">++</span><span class="n">x</span><span class="p">)</span> <span class="p">{</span>
+            <span class="kt">int</span> <span class="n">depth</span> <span class="o">=</span> <span class="mi">0</span><span class="p">,</span> <span class="n">water</span> <span class="o">=</span> <span class="n">MinY</span><span class="p">;</span>
+            <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">y</span> <span class="o">=</span> <span class="n">EndY</span> <span class="o">-</span> <span class="mi">1</span><span class="p">;</span> <span class="n">y</span> <span class="o">&gt;=</span> <span class="n">MinY</span><span class="p">;</span> <span class="o">--</span><span class="n">y</span><span class="p">)</span> <span class="p">{</span>
+                <span class="n">Tile</span><span class="o">&amp;</span> <span class="n">id</span> <span class="o">=</span> <span class="n">c</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">z</span><span class="p">);</span>
+                <span class="k">if</span> <span class="p">(</span><span class="n">id</span> <span class="o">==</span> <span class="n">Air</span><span class="p">)</span> <span class="p">{</span> <span class="n">depth</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">water</span> <span class="o">=</span> <span class="n">MinY</span><span class="p">;</span> <span class="k">continue</span><span class="p">;</span> <span class="p">}</span>
+                <span class="k">if</span> <span class="p">(</span><span class="n">id</span> <span class="o">==</span> <span class="n">Water</span><span class="p">)</span> <span class="p">{</span>
+                    <span class="k">if</span> <span class="p">(</span><span class="n">water</span> <span class="o">==</span> <span class="n">MinY</span><span class="p">)</span> <span class="n">water</span> <span class="o">=</span> <span class="n">y</span> <span class="o">+</span> <span class="mi">1</span><span class="p">;</span>
+                    <span class="k">continue</span><span class="p">;</span>
+                <span class="p">}</span>
+                <span class="o">++</span><span class="n">depth</span><span class="p">;</span>
+                <span class="k">if</span> <span class="p">(</span><span class="n">id</span> <span class="o">!=</span> <span class="n">Rock</span><span class="p">)</span> <span class="k">continue</span><span class="p">;</span>
+                <span class="k">if</span> <span class="p">(</span><span class="n">y</span> <span class="o">&lt;</span> <span class="n">MinY</span> <span class="o">+</span> <span class="mi">4</span><span class="p">)</span> <span class="p">{</span>
+                    <span class="n">U32</span> <span class="n">h</span> <span class="o">=</span> <span class="n">hashAt</span><span class="p">(</span><span class="n">seed</span><span class="p">,</span> <span class="n">key</span><span class="p">.</span><span class="n">first</span> <span class="o">*</span> <span class="n">W</span> <span class="o">+</span> <span class="n">x</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">key</span><span class="p">.</span><span class="n">second</span> <span class="o">*</span> <span class="n">W</span> <span class="o">+</span> <span class="n">z</span><span class="p">);</span>
+                    <span class="k">if</span> <span class="p">((</span><span class="n">h</span> <span class="o">&amp;</span> <span class="mi">3u</span><span class="p">)</span> <span class="o">&lt;</span> <span class="n">U32</span><span class="p">(</span><span class="n">MinY</span> <span class="o">+</span> <span class="mi">4</span> <span class="o">-</span> <span class="n">y</span><span class="p">))</span> <span class="n">id</span> <span class="o">=</span> <span class="n">Bed</span><span class="p">;</span>
+                <span class="p">}</span> <span class="k">else</span> <span class="nf">if</span> <span class="p">(</span><span class="n">depth</span> <span class="o">==</span> <span class="mi">1</span><span class="p">)</span> <span class="p">{</span>
+                    <span class="n">id</span> <span class="o">=</span> <span class="n">y</span> <span class="o">&gt;=</span> <span class="n">water</span> <span class="o">?</span> <span class="n">Grass</span> <span class="o">:</span> <span class="n">Dirt</span><span class="p">;</span>
+                <span class="p">}</span> <span class="k">else</span> <span class="nf">if</span> <span class="p">(</span><span class="n">depth</span> <span class="o">&lt;=</span> <span class="mi">1</span> <span class="o">+</span> <span class="n">fillDepth</span><span class="p">)</span> <span class="p">{</span>
+                    <span class="n">id</span> <span class="o">=</span> <span class="n">Dirt</span><span class="p">;</span>
+                <span class="p">}</span>
+            <span class="p">}</span>
+        <span class="p">}</span>
+<span class="p">}</span>
+</code></pre></div></div>
+
+<p>脚下 P 原本为石头，连续深度 1，干燥时换成草皮。若在 68 放水，记录的水面是 69，第一层改用泥土。<code class="language-plaintext highlighter-rouge">fillDepth = 2</code> 让 66、65 都变泥土，64 保留石头。底部四格只对进入规则的岩石生效，由下而上命中基岩的目标概率为 1、3/4、1/2、1/4。实验用坐标哈希的低两位选取，避免从顶部扫到下方时消耗共享随机流。</p>
+
+<h3 id="53-洞穴与生成顺序">5.3 洞穴与生成顺序</h3>
+
+<p>一次完整的填充任务先铺裸岩，再执行地表扫描，最后把临时数据写回各段。若探针设在任务结束处，已经看不到 P 还是石头的时刻。洞穴也有三个不同入口，先查它在地表前后的位置。</p>
 
 <table>
   <thead>
     <tr>
-      <th>高度</th>
-      <th>P 所在的干燥山坡</th>
-      <th>把同一列淹到 y=68</th>
+      <th>成洞方式</th>
+      <th>修改时机</th>
+      <th>复验办法</th>
     </tr>
   </thead>
   <tbody>
     <tr>
-      <td>68</td>
-      <td>空气</td>
-      <td>水</td>
+      <td>密度场洞穴</td>
+      <td>在三维混合后、上下边界过渡前削减密度</td>
+      <td>比较入口、空腔和石柱合成前后的角点</td>
     </tr>
     <tr>
-      <td>67</td>
-      <td>第一层石头换成草皮</td>
-      <td>第一层在水下，换成泥土</td>
+      <td>细管状洞穴</td>
+      <td>插值压缩后按阈值和两组脊线取更小的密度</td>
+      <td>对同一格记录裁切前的值和两条脊线</td>
     </tr>
     <tr>
-      <td>66、65</td>
-      <td>泥土</td>
-      <td>泥土</td>
-    </tr>
-    <tr>
-      <td>64</td>
-      <td>默认石头</td>
-      <td>默认石头</td>
+      <td>独立雕刻</td>
+      <td>裸地或覆土完成后直接改方块</td>
+      <td>记录雕刻器编号、起始区块、穿入目标区块的坐标</td>
     </tr>
   </tbody>
 </table>
 
-<p>世界最底部四格还有单独的基岩概率规则。地表处理结束后，<code class="language-plaintext highlighter-rouge">MiniBlock2/NewBiomes/NoiseGenPass.cpp:33 Apply</code> 才把临时结果批量写回各个区块段。需要观察裸岩时，断点要放在 <code class="language-plaintext highlighter-rouge">DoFill</code> 返回处。等整个噪声阶段结束，草皮已经盖上了。</p>
+<p>旧式地形可在覆土后直接挖洞，也可在阶段表里单独登记雕刻器。后一种做法把世界种子、雕刻器序号和<strong>起始区块</strong>混入随机序列。洞从 A 发出而 B 只重建落在自己范围内的部分，必须能从 A 的同一个起点重放洞线。</p>
 
-<p>洞穴也要按生成路径找入口。</p>
+<p>本文对照的普通配置关闭密度洞穴和细管状洞穴，也没有独立雕刻阶段。含水层仍开启。排查凹陷时，先比较裸岩的符号、压力和水面，再检查业务有没有换过生成器，避免去调整一条根本没运行的洞穴规则。</p>
 
-<ul>
-  <li>旧业务关闭新群系时，<code class="language-plaintext highlighter-rouge">NormalTerrainGenPass.cpp:839 GenerateCaves</code> 紧跟在地表替换后面。</li>
-  <li>旧业务开启新群系时，<code class="language-plaintext highlighter-rouge">MiniBlock/NewBiomes/CarverGenPass.cpp:19 ExecuteAsyncInternal</code> 单独调用雕刻器。<code class="language-plaintext highlighter-rouge">MiniBlock/NewBiomes/TerrainBuilder.cpp:150 SetCarveSeed</code> 用世界种子、雕刻器序号和邻区坐标初始化随机数。这样，洞穴从 A 起步、穿入 B 时，B 也能从同一个起点推演穿过自己的部分。</li>
-  <li>本文的默认 <code class="language-plaintext highlighter-rouge">VoxelWorld</code> 普通地形在 <code class="language-plaintext highlighter-rouge">AIGamePlay/SDK/AICoreScripts/Framework/VoxelWorld/MiniBlock2/NormalTerrainNoise.lua:69 GetDisable</code> 关闭噪声洞穴和细管状洞穴，保留含水层，海平面设为 63。阶段表也没有额外的 <code class="language-plaintext highlighter-rouge">CarverGenPass</code>。排查一处凹洞时，先确认业务有没有换掉这套配置。</li>
-</ul>
+<h2 id="6-跨区块的生态摆放">6. 跨区块的生态摆放</h2>
 
-<h2 id="6-跨区块的树冠为什么要等邻居">6. 跨区块的树冠为什么要等邻居</h2>
+<h3 id="61-两圈依赖与四个起点">6.1 两圈依赖与四个起点</h3>
 
-<p>现在 P 是草皮，Q 上方有足够空间。若一棵果树在 P 上扎根，向右长出的枝叶要写入 B。B 的岩石和地表还没生成完就写树叶，会让后面的填充覆盖摆放结果。调度器需要先确定周围哪些数据已经可用。</p>
+<p>只在 A 的最后一列种树，树叶也可能写入 B。若 B 还没铺岩石，随后返回的整段地形就会抹掉叶子。等待的目标应是 B 的地表已经稳定。让 A 和 B 互相等待对方的生态任务完成会形成环。</p>
 
-<h3 id="61-生态阶段的两圈邻居分别要完成什么">6.1 生态阶段的两圈邻居分别要完成什么</h3>
-
-<p>把 <code class="language-plaintext highlighter-rouge">VoxelTerrainModule</code> 的默认 Normal 列表从 0 开始编号。初始阶段为 0，群系为 1，噪声与地表为 2，生态为 3，光照为 4，收尾为 5。<code class="language-plaintext highlighter-rouge">MiniBlock2/ChunkGen/EcosysGenPass.h:7 kDefaultEcosysGenPassRange</code> 把生态阶段的默认范围定为两圈。</p>
-
-<p><code class="language-plaintext highlighter-rouge">MiniBlock2/ChunkGen/ChunkGenModule.cpp:122 GetRangePassChunkList</code> 遍历这个正方形，用 <code class="language-plaintext highlighter-rouge">d = max(|dx|, |dz|)</code> 表示距离，第一个对角线邻居也算在内圈。<code class="language-plaintext highlighter-rouge">MiniBlock2/ChunkGen/ChunkGenModule.cpp:109 GetDependencyPassIndex</code> 对中心取前一阶段，对邻居用当前编号减去距离，再把编号限制在合法范围内。</p>
+<p>普通地形从零编号，初始为 0，群系为 1，填充和地表为 2，生态为 3，光照为 4，收尾为 5。设位置相对中心的距离为 <code class="language-plaintext highlighter-rouge">d = max(|dx|, |dz|)</code>。中心取上一步，邻区取当前阶段减距离，再限制到合法编号。生态默认请求两圈，直接依赖如下。</p>
 
 <figure style="max-width:600px;margin:1.5em auto">
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 260" width="100%" role="img" aria-label="A 的生态任务请求五乘五个区块。中央九块需有噪声阶段结果，外圈十六块仅需群系阶段结果。B 在 A 的右侧。">
@@ -551,163 +696,373 @@ tags:
 </svg>
 </figure>
 
-<p>以 A 为中心，自己和周围 8 个邻居都要有阶段 2 的结果。B 就在这一圈里。外圈的 <code class="language-plaintext highlighter-rouge">25 − 9 = 16</code> 个位置只要求阶段 1。这里数的是邻域齐全时的直接依赖。遍历会检查区块的任务持有者，已有结果可以复用，只有尚未完成的任务需要纳入等待。因此看到 5 × 5 的范围，无法直接换算出本帧新建的任务数。</p>
+<p>中心加内圈共 9 块需要阶段 2，外圈 16 块只需阶段 1。这里假设所需位置都存在。有限地图要按边界规则裁剪，已有结果直接复用，尚未完成的任务才需等待。25 个依赖并不等于本轮新建 25 个任务。A 和 B 相邻时，两张 5 × 5 网格的并集只有 30 个位置，其中 <code class="language-plaintext highlighter-rouge">4 × 3 = 12</code> 个位置需要地表。</p>
 
-<h3 id="62-四个摆放起点怎样去重并初始化随机序列">6.2 四个摆放起点怎样去重并初始化随机序列</h3>
-
-<p><code class="language-plaintext highlighter-rouge">MiniBlock2/ChunkGen/EcosysGenPass.cpp:39 ExecuteAsyncImpl</code> 每次尝试四个起点。为什么还要往 X、Z 的负方向各退一块？看一眼树的选点公式就能算出来。</p>
-
-<p><code class="language-plaintext highlighter-rouge">MiniBlock2/Ecosystem/Utils/EcosysPlacementModifier.h:7 RandomPos</code> 在区块起点上加 <code class="language-plaintext highlighter-rouge">8 + nextInt(16)</code>。从 A 的原点出发，候选横坐标落在 8 到 23，既能选到 A 的右半边，也会伸入 B 的左半边。要覆盖 A 自己的 0 到 7，就得把左侧区块的起点也算进来。Z 方向相同，两个方向组合恰好得到四个起点。</p>
+<p>还有另一组容易混淆的坐标。树木落点沿每轴相对起点偏移 <code class="language-plaintext highlighter-rouge">8 + 随机整数[0,16)</code>。从区块 0 出发，覆盖的是 8～23，要覆盖 0～7 必须再从 −1 出发。两个轴组合起来，一个区块需尝试四个摆放起点。</p>
 
 <table>
   <thead>
     <tr>
-      <th>触发生态任务的区块</th>
-      <th>尝试的起点，使用区块坐标 (x, z)</th>
+      <th>触发任务</th>
+      <th>尝试的起点（区块坐标）</th>
     </tr>
   </thead>
   <tbody>
     <tr>
-      <td>A = (0, 0)</td>
-      <td>(0, 0)、(−1, 0)、(0, −1)、(−1, −1)</td>
+      <td>A</td>
+      <td>(0,0)、(−1,0)、(0,−1)、(−1,−1)</td>
     </tr>
     <tr>
-      <td>B = (1, 0)</td>
-      <td>(1, 0)、(0, 0)、(1, −1)、(0, −1)</td>
+      <td>B</td>
+      <td>(1,0)、(0,0)、(1,−1)、(0,−1)</td>
     </tr>
   </tbody>
 </table>
 
-<p>两次任务一共尝试八次，其中两个起点重合。假设 A 和 B 几乎同时处理 (0, 0)，<code class="language-plaintext highlighter-rouge">MiniBlock2/ChunkGen/EcosysGenPass.cpp:19 GenerateChunkAt</code> 会先在这个起点对应的区块上执行 <code class="language-plaintext highlighter-rouge">SetPopulated(true)</code>。<code class="language-plaintext highlighter-rouge">MiniBlock2/Core/ChunkData.h:144 SetPopulated</code> 最终使用 <code class="language-plaintext highlighter-rouge">AtomicFlags.h:65 Assign</code>，只有把标记从未设置变为已设置的那次调用才能继续。</p>
+<p>八次尝试共六个不同起点。下面先把依赖按最大阶段合并。一个位置首次升级到地表阶段时就把它加入 <code class="language-plaintext highlighter-rouge">terrainOrder</code>，另用集合记录摆放起点。两者分开，才不会把外圈只需群系的区块也拿去种树。</p>
 
-<p>赢得这次执行机会的即使是 B，<code class="language-plaintext highlighter-rouge">MiniBlock2/ChunkGen/ChunkGenUtils.cpp:6 InitChunkRandom</code> 混入的仍是目标起点 (0, 0)。固定世界种子后，从 A 或 B 触发，同一起点使用同一初始随机序列。后面若有其他摆放规则提前消耗了随机数，或同一位置被不同起点写入，还需要继续对照调用顺序和写入记录。</p>
-
-<p>从起点到树干，还要经过三次判断。</p>
-
-<ol>
-  <li><code class="language-plaintext highlighter-rouge">MiniBlock2/ChunkGen/EcosysGenPass.cpp:47 GenerateChunk</code> 在目标起点的局部 (0, 0) 查顶面高度和三维群系，找不到生态对象就返回。此时标记已经置位。标记只能说明处理过这次机会。</li>
-  <li>以挂接了通用树木摆放规则的群系为例，<code class="language-plaintext highlighter-rouge">MiniBlock2/Ecosystem/Placement/TreesEcosysPlacement.cpp:31 PlaceImpl</code> 读取 <code class="language-plaintext highlighter-rouge">ChunkTrees</code>，选择生成单元，经过修饰器再取随机落点。即使进入这段代码，选到 <code class="language-plaintext highlighter-rouge">MiniBlock2/Ecosystem/Units/EcosysUnit_NullTree.cpp:6 addToWorld</code> 对应的空生成单元，也会直接返回成功，跳过写树。假设这次选中了果树，两个方向的坐标偏移分别抽到 7 和 1，就落在 <code class="language-plaintext highlighter-rouge">(8 + 7, 8 + 1) = (15, 9)</code>。</li>
-  <li>普通平原上，<code class="language-plaintext highlighter-rouge">MiniBlock2/Ecosystem/Utils/TopRandomPosPlacementModifier.cpp:23 GetTopHeight</code> 读取该列顶面。<code class="language-plaintext highlighter-rouge">MiniBlock2/Core/ChunkData.h:101 GetTopHeight</code> 在最高遮光方块的 Y 上加一。P 在 67，候选树干底格就在 <code class="language-plaintext highlighter-rouge">(15, 68, 9)</code>。<code class="language-plaintext highlighter-rouge">MiniBlock2/Ecosystem/Units/EcosysUnit_FruitTree.cpp:71 addToWorld</code> 检查脚下方块能否长树、上方还有多少高度。树干空间检查通过后，<code class="language-plaintext highlighter-rouge">MiniBlock2/Ecosystem/Units/EcosysUnit_FruitTree.cpp:117 setBlock</code> 把 P 换成泥土，再写树干，随后生成枝叶。</li>
-</ol>
-
-<p>这就能解释一个容易误判的现象。<strong>P 在同一次生成中先是石头，随后变成草皮，树干落下时又成了泥土。</strong> 如果最后只看到泥土，先对比生态执行前后的 P，再决定是否要改地表规则。</p>
-
-<h3 id="63-从光照任务结束到区块进入世界">6.3 从光照任务结束到区块进入世界</h3>
-
-<p><code class="language-plaintext highlighter-rouge">MiniBlock2/ChunkGen/LightGenPass.cpp:46 LightChunk</code> 为区块添加光照票据，提交异步光照任务。收尾回调 <code class="language-plaintext highlighter-rouge">MiniBlock2/ChunkGen/ChunkGenPass.cpp:234 PrimitiveChunkToFullChunkCallback</code> 检查临时区块、前一阶段进度和坐标有效性，关闭生成期写入，再把数据交给服务端区块提供者。</p>
-
-<p><code class="language-plaintext highlighter-rouge">MiniBlock2/World/ServerChunkProvider.cpp:357 ThreadAddChunk</code> 增加引用，把装入操作放进队列。后续 <code class="language-plaintext highlighter-rouge">Tick</code> 按批取出工作。<code class="language-plaintext highlighter-rouge">MiniBlock2/World/BlockWorld.cpp:259 AddChunk</code> 在区块首次进入世界时，先让它能按坐标被查到，再通知物理系统、处理前面标记的流体位置、恢复存档中的流体更新，并通知渲染器刷新。</p>
-
-<p>到这里，能把“世界里没有这片树叶”和“世界里已有树叶，画面还没更新”分开检查了。前者沿生态的写入记录查，后者先确认区块是否已经出队，再看渲染更新。</p>
-
-<h2 id="7-用对照实验定位第一处地形差异">7. 用对照实验定位第一处地形差异</h2>
-
-<p>复现这棵树时，最省时间的做法是让两个世界在同一坐标、同一阶段各留一份结果。找到第一处不同，后续许多差异就有了解释。</p>
-
-<h3 id="71-复验阶段列表边界插值和邻域计数">7.1 复验阶段列表、边界插值和邻域计数</h3>
-
-<p>可以先在没有引擎的机器上复算最容易出错的两个数字。下例使用 Python 3，四元组按第 4 章表格从左到右排列。给 B 右边的两个角点另取一组值，验证从 B 左侧求出的 Q 只受共享面影响。</p>
-
-<div class="language-python highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="kn">from</span> <span class="n">collections</span> <span class="kn">import</span> <span class="n">Counter</span>
-<span class="kn">from</span> <span class="n">itertools</span> <span class="kn">import</span> <span class="n">product</span>
-
-<span class="k">def</span> <span class="nf">lerp</span><span class="p">(</span><span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">t</span><span class="p">):</span>
-    <span class="k">return</span> <span class="n">a</span> <span class="o">+</span> <span class="p">(</span><span class="n">b</span> <span class="o">-</span> <span class="n">a</span><span class="p">)</span> <span class="o">*</span> <span class="n">t</span>
-
-<span class="k">def</span> <span class="nf">sample</span><span class="p">(</span><span class="n">lo</span><span class="p">,</span> <span class="n">hi</span><span class="p">,</span> <span class="n">u</span><span class="p">,</span> <span class="n">v</span><span class="p">,</span> <span class="n">w</span><span class="p">):</span>
-    <span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">c</span><span class="p">,</span> <span class="n">d</span> <span class="o">=</span> <span class="p">[</span><span class="nf">lerp</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">v</span><span class="p">)</span> <span class="k">for</span> <span class="n">x</span><span class="p">,</span> <span class="n">y</span> <span class="ow">in</span> <span class="nf">zip</span><span class="p">(</span><span class="n">lo</span><span class="p">,</span> <span class="n">hi</span><span class="p">)]</span>
-    <span class="k">return</span> <span class="nf">lerp</span><span class="p">(</span><span class="nf">lerp</span><span class="p">(</span><span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">u</span><span class="p">),</span> <span class="nf">lerp</span><span class="p">(</span><span class="n">c</span><span class="p">,</span> <span class="n">d</span><span class="p">,</span> <span class="n">u</span><span class="p">),</span> <span class="n">w</span><span class="p">)</span>
-
-<span class="n">left</span> <span class="o">=</span> <span class="p">((</span><span class="mi">1</span><span class="p">,</span> <span class="mf">0.5</span><span class="p">,</span> <span class="mf">0.5</span><span class="p">,</span> <span class="mi">0</span><span class="p">),</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="o">-</span><span class="mf">0.5</span><span class="p">,</span> <span class="o">-</span><span class="mf">0.5</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">))</span>
-<span class="n">right</span> <span class="o">=</span> <span class="p">((</span><span class="mf">0.5</span><span class="p">,</span> <span class="mf">0.9</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mf">0.4</span><span class="p">),</span> <span class="p">(</span><span class="o">-</span><span class="mf">0.5</span><span class="p">,</span> <span class="o">-</span><span class="mf">0.2</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="o">-</span><span class="mf">0.6</span><span class="p">))</span>
-<span class="k">assert</span> <span class="nf">sample</span><span class="p">(</span><span class="o">*</span><span class="n">left</span><span class="p">,</span> <span class="mi">3</span><span class="o">/</span><span class="mi">4</span><span class="p">,</span> <span class="mi">3</span><span class="o">/</span><span class="mi">8</span><span class="p">,</span> <span class="mi">1</span><span class="o">/</span><span class="mi">4</span><span class="p">)</span> <span class="o">==</span> <span class="mf">0.125</span>
-<span class="k">assert</span> <span class="nf">sample</span><span class="p">(</span><span class="o">*</span><span class="n">left</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">3</span><span class="o">/</span><span class="mi">8</span><span class="p">,</span> <span class="mi">1</span><span class="o">/</span><span class="mi">4</span><span class="p">)</span> <span class="o">==</span> <span class="nf">sample</span><span class="p">(</span><span class="o">*</span><span class="n">right</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">3</span><span class="o">/</span><span class="mi">8</span><span class="p">,</span> <span class="mi">1</span><span class="o">/</span><span class="mi">4</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span>
-<span class="k">assert</span> <span class="nf">sample</span><span class="p">(</span><span class="o">*</span><span class="n">right</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">2</span><span class="o">/</span><span class="mi">8</span><span class="p">,</span> <span class="mi">1</span><span class="o">/</span><span class="mi">4</span><span class="p">)</span> <span class="o">==</span> <span class="mf">0.125</span>
-
-<span class="n">cells</span> <span class="o">=</span> <span class="nf">product</span><span class="p">(</span><span class="nf">range</span><span class="p">(</span><span class="o">-</span><span class="mi">2</span><span class="p">,</span> <span class="mi">3</span><span class="p">),</span> <span class="n">repeat</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span>
-<span class="n">needs</span> <span class="o">=</span> <span class="nc">Counter</span><span class="p">(</span><span class="mi">3</span> <span class="o">-</span> <span class="nf">max</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="nf">abs</span><span class="p">(</span><span class="n">x</span><span class="p">),</span> <span class="nf">abs</span><span class="p">(</span><span class="n">z</span><span class="p">))</span> <span class="k">for</span> <span class="n">x</span><span class="p">,</span> <span class="n">z</span> <span class="ow">in</span> <span class="n">cells</span><span class="p">)</span>
-<span class="k">assert</span> <span class="n">needs</span> <span class="o">==</span> <span class="p">{</span><span class="mi">2</span><span class="p">:</span> <span class="mi">9</span><span class="p">,</span> <span class="mi">1</span><span class="p">:</span> <span class="mi">16</span><span class="p">}</span>
-<span class="n">origins</span> <span class="o">=</span> <span class="p">{(</span><span class="n">x</span> <span class="o">+</span> <span class="n">dx</span><span class="p">,</span> <span class="n">dz</span><span class="p">)</span> <span class="k">for</span> <span class="n">x</span> <span class="ow">in</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span>
-           <span class="k">for</span> <span class="n">dx</span><span class="p">,</span> <span class="n">dz</span> <span class="ow">in</span> <span class="nf">product</span><span class="p">((</span><span class="mi">0</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">),</span> <span class="n">repeat</span><span class="o">=</span><span class="mi">2</span><span class="p">)}</span>
-<span class="k">assert</span> <span class="nf">len</span><span class="p">(</span><span class="n">origins</span><span class="p">)</span> <span class="o">==</span> <span class="mi">6</span>
+<div class="language-cpp highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="k">struct</span> <span class="nc">Plan</span> <span class="p">{</span>
+    <span class="n">std</span><span class="o">::</span><span class="n">map</span><span class="o">&lt;</span><span class="n">Key</span><span class="p">,</span> <span class="kt">int</span><span class="o">&gt;</span> <span class="n">needed</span><span class="p">;</span>
+    <span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">Key</span><span class="o">&gt;</span> <span class="n">terrainOrder</span><span class="p">;</span>
+    <span class="n">std</span><span class="o">::</span><span class="n">set</span><span class="o">&lt;</span><span class="n">Key</span><span class="o">&gt;</span> <span class="n">origins</span><span class="p">;</span>
+    <span class="kt">void</span> <span class="n">request</span><span class="p">(</span><span class="n">Key</span> <span class="n">center</span><span class="p">)</span> <span class="p">{</span>
+        <span class="k">auto</span> <span class="p">[</span><span class="n">x</span><span class="p">,</span> <span class="n">z</span><span class="p">]</span> <span class="o">=</span> <span class="n">center</span><span class="p">;</span>
+        <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">dz</span> <span class="o">=</span> <span class="o">-</span><span class="mi">2</span><span class="p">;</span> <span class="n">dz</span> <span class="o">&lt;=</span> <span class="mi">2</span><span class="p">;</span> <span class="o">++</span><span class="n">dz</span><span class="p">)</span>
+            <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">dx</span> <span class="o">=</span> <span class="o">-</span><span class="mi">2</span><span class="p">;</span> <span class="n">dx</span> <span class="o">&lt;=</span> <span class="mi">2</span><span class="p">;</span> <span class="o">++</span><span class="n">dx</span><span class="p">)</span> <span class="p">{</span>
+                <span class="k">const</span> <span class="kt">int</span> <span class="n">distance</span> <span class="o">=</span> <span class="n">std</span><span class="o">::</span><span class="n">max</span><span class="p">({</span><span class="mi">1</span><span class="p">,</span> <span class="n">std</span><span class="o">::</span><span class="n">abs</span><span class="p">(</span><span class="n">dx</span><span class="p">),</span> <span class="n">std</span><span class="o">::</span><span class="n">abs</span><span class="p">(</span><span class="n">dz</span><span class="p">)});</span>
+                <span class="n">Key</span> <span class="n">key</span><span class="p">{</span><span class="n">x</span> <span class="o">+</span> <span class="n">dx</span><span class="p">,</span> <span class="n">z</span> <span class="o">+</span> <span class="n">dz</span><span class="p">};</span>
+                <span class="kt">int</span><span class="o">&amp;</span> <span class="n">stage</span> <span class="o">=</span> <span class="n">needed</span><span class="p">[</span><span class="n">key</span><span class="p">];</span>
+                <span class="k">const</span> <span class="kt">int</span> <span class="n">requested</span> <span class="o">=</span> <span class="mi">3</span> <span class="o">-</span> <span class="n">distance</span><span class="p">;</span>
+                <span class="k">if</span> <span class="p">(</span><span class="n">stage</span> <span class="o">&lt;</span> <span class="mi">2</span> <span class="o">&amp;&amp;</span> <span class="n">requested</span> <span class="o">==</span> <span class="mi">2</span><span class="p">)</span> <span class="n">terrainOrder</span><span class="p">.</span><span class="n">push_back</span><span class="p">(</span><span class="n">key</span><span class="p">);</span>
+                <span class="n">stage</span> <span class="o">=</span> <span class="n">std</span><span class="o">::</span><span class="n">max</span><span class="p">(</span><span class="n">stage</span><span class="p">,</span> <span class="n">requested</span><span class="p">);</span>
+            <span class="p">}</span>
+        <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">dz</span> <span class="o">:</span> <span class="p">{</span><span class="mi">0</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">})</span>
+            <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">dx</span> <span class="o">:</span> <span class="p">{</span><span class="mi">0</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">})</span> <span class="n">origins</span><span class="p">.</span><span class="n">emplace</span><span class="p">(</span><span class="n">x</span> <span class="o">+</span> <span class="n">dx</span><span class="p">,</span> <span class="n">z</span> <span class="o">+</span> <span class="n">dz</span><span class="p">);</span>
+    <span class="p">}</span>
+    <span class="kt">int</span> <span class="nf">count</span><span class="p">(</span><span class="kt">int</span> <span class="n">stage</span><span class="p">)</span> <span class="k">const</span> <span class="p">{</span>
+        <span class="k">return</span> <span class="k">static_cast</span><span class="o">&lt;</span><span class="kt">int</span><span class="o">&gt;</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">count_if</span><span class="p">(</span><span class="n">needed</span><span class="p">.</span><span class="n">begin</span><span class="p">(),</span> <span class="n">needed</span><span class="p">.</span><span class="n">end</span><span class="p">(),</span>
+            <span class="p">[</span><span class="o">&amp;</span><span class="p">](</span><span class="k">const</span> <span class="k">auto</span><span class="o">&amp;</span> <span class="n">p</span><span class="p">)</span> <span class="p">{</span> <span class="k">return</span> <span class="n">p</span><span class="p">.</span><span class="n">second</span> <span class="o">==</span> <span class="n">stage</span><span class="p">;</span> <span class="p">}));</span>
+    <span class="p">}</span>
+<span class="p">};</span>
 </code></pre></div></div>
 
-<p>再到项目的 <code class="language-plaintext highlighter-rouge">AIGamePlay/SDK</code> 目录下，用 LuaJIT 运行两组测试。两组都用测试替身模拟原生接口，验证范围到 Lua 装配为止。</p>
+<h3 id="62-随机流与树冠所有权">6.2 随机流与树冠所有权</h3>
 
-<div class="language-sh highlighter-rouge"><div class="highlight"><pre class="highlight"><code>luajit AICoreScripts/Framework/Tests/test_voxel_terrain_module_params.lua
-luajit AICoreScripts/Framework/Tests/test_voxel_runtime_open_save.lua
+<p>并发实现可以在起点上原子地把“未处理”改为“已领取”，只有成功转换的线程继续。即使是 B 先领取了 <code class="language-plaintext highlighter-rouge">(0,0)</code>，初始化随机序列也要混入 <code class="language-plaintext highlighter-rouge">(0,0)</code>，绝不能用触发者 <code class="language-plaintext highlighter-rouge">(1,0)</code>。起点相同还要保证摆放规则消耗随机数的次序一致。若两个不同起点写同一格，单靠去重无法决定谁赢。</p>
+
+<p>领取标记只能证明机会已经被使用。参考摆放路径先在起点的局部 <code class="language-plaintext highlighter-rouge">(0,0)</code> 查最高遮光方块之上的群系，缺少生态对象会直接返回。进入树木规则后还要看尝试次数、生成单元和位置修饰器。选到空生成单元也可返回成功，却没有写任何树。最后才是脚下材料、世界高度、树干空间和枝叶写入。最高遮光方块在 67 时，返回的可用顶面是 68。若必须支持任务失败后重试，把领取和完成分成两个状态，回滚未提交的修改后再释放领取权。</p>
+
+<p>实验把所有候选按起点坐标排序，在<strong>同一份已覆土地形</strong>上选取落点。每个起点只试一次，种子 300 在起点 <code class="language-plaintext highlighter-rouge">(0,0)</code> 的两个偏移是 7 和 1，故树落在 <code class="language-plaintext highlighter-rouge">(15,9)</code>。树干底部取最高遮光方块 Y 加一。这个专用世界只有草、土、岩石和基岩能作为实心地表。</p>
+
+<div class="language-cpp highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="n">Key</span> <span class="nf">landing</span><span class="p">(</span><span class="n">U32</span> <span class="n">seed</span><span class="p">,</span> <span class="n">Key</span> <span class="n">origin</span><span class="p">)</span> <span class="p">{</span>
+    <span class="k">const</span> <span class="k">auto</span> <span class="p">[</span><span class="n">x</span><span class="p">,</span> <span class="n">z</span><span class="p">]</span> <span class="o">=</span> <span class="n">origin</span><span class="p">;</span>
+    <span class="k">const</span> <span class="n">U32</span> <span class="n">h</span> <span class="o">=</span> <span class="n">hashAt</span><span class="p">(</span><span class="n">seed</span><span class="p">,</span> <span class="n">x</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="n">z</span><span class="p">);</span>
+    <span class="k">return</span> <span class="p">{</span><span class="n">x</span> <span class="o">*</span> <span class="n">W</span> <span class="o">+</span> <span class="mi">8</span> <span class="o">+</span> <span class="kt">int</span><span class="p">(</span><span class="n">h</span> <span class="o">&amp;</span> <span class="mi">15u</span><span class="p">),</span> <span class="n">z</span> <span class="o">*</span> <span class="n">W</span> <span class="o">+</span> <span class="mi">8</span> <span class="o">+</span> <span class="kt">int</span><span class="p">((</span><span class="n">h</span> <span class="o">&gt;&gt;</span> <span class="mi">4</span><span class="p">)</span> <span class="o">&amp;</span> <span class="mi">15u</span><span class="p">)};</span>
+<span class="p">}</span>
+<span class="k">struct</span> <span class="nc">Plant</span> <span class="p">{</span> <span class="kt">int</span> <span class="n">x</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">z</span><span class="p">;</span> <span class="p">};</span>
+
+<span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">Plant</span><span class="o">&gt;</span> <span class="n">candidates</span><span class="p">(</span><span class="k">const</span> <span class="n">Region</span><span class="o">&amp;</span> <span class="n">ground</span><span class="p">,</span> <span class="k">const</span> <span class="n">Plan</span><span class="o">&amp;</span> <span class="n">p</span><span class="p">,</span> <span class="n">U32</span> <span class="n">seed</span><span class="p">)</span> <span class="p">{</span>
+    <span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">Plant</span><span class="o">&gt;</span> <span class="n">out</span><span class="p">;</span>
+    <span class="k">for</span> <span class="p">(</span><span class="n">Key</span> <span class="n">origin</span> <span class="o">:</span> <span class="n">p</span><span class="p">.</span><span class="n">origins</span><span class="p">)</span> <span class="p">{</span>
+        <span class="k">auto</span> <span class="p">[</span><span class="n">x</span><span class="p">,</span> <span class="n">z</span><span class="p">]</span> <span class="o">=</span> <span class="n">landing</span><span class="p">(</span><span class="n">seed</span><span class="p">,</span> <span class="n">origin</span><span class="p">);</span>
+        <span class="kt">int</span> <span class="n">y</span> <span class="o">=</span> <span class="n">EndY</span> <span class="o">-</span> <span class="mi">1</span><span class="p">;</span>
+        <span class="k">while</span> <span class="p">(</span><span class="n">y</span> <span class="o">&gt;=</span> <span class="n">MinY</span><span class="p">)</span> <span class="p">{</span>
+            <span class="n">Tile</span> <span class="n">id</span> <span class="o">=</span> <span class="n">cell</span><span class="p">(</span><span class="n">ground</span><span class="p">,</span> <span class="n">x</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">z</span><span class="p">);</span>
+            <span class="k">if</span> <span class="p">(</span><span class="n">id</span> <span class="o">!=</span> <span class="n">Air</span> <span class="o">&amp;&amp;</span> <span class="n">id</span> <span class="o">!=</span> <span class="n">Water</span> <span class="o">&amp;&amp;</span> <span class="n">id</span> <span class="o">!=</span> <span class="n">Lava</span><span class="p">)</span> <span class="k">break</span><span class="p">;</span>
+            <span class="o">--</span><span class="n">y</span><span class="p">;</span>
+        <span class="p">}</span>
+        <span class="k">if</span> <span class="p">(</span><span class="n">y</span> <span class="o">&lt;</span> <span class="n">MinY</span> <span class="o">||</span> <span class="n">y</span> <span class="o">+</span> <span class="mi">4</span> <span class="o">&gt;=</span> <span class="n">EndY</span> <span class="o">||</span> <span class="n">cell</span><span class="p">(</span><span class="n">ground</span><span class="p">,</span> <span class="n">x</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">z</span><span class="p">)</span> <span class="o">!=</span> <span class="n">Grass</span><span class="p">)</span>
+            <span class="k">continue</span><span class="p">;</span>
+        <span class="n">out</span><span class="p">.</span><span class="n">push_back</span><span class="p">({</span><span class="n">x</span><span class="p">,</span> <span class="n">y</span> <span class="o">+</span> <span class="mi">1</span><span class="p">,</span> <span class="n">z</span><span class="p">});</span>
+    <span class="p">}</span>
+    <span class="k">return</span> <span class="n">out</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">bool</span> <span class="nf">plant</span><span class="p">(</span><span class="n">Region</span><span class="o">&amp;</span> <span class="n">out</span><span class="p">,</span> <span class="n">Plant</span> <span class="n">root</span><span class="p">)</span> <span class="p">{</span>
+    <span class="k">const</span> <span class="k">auto</span> <span class="p">[</span><span class="n">x</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">z</span><span class="p">]</span> <span class="o">=</span> <span class="n">root</span><span class="p">;</span>
+    <span class="k">if</span> <span class="p">(</span><span class="n">y</span> <span class="o">&lt;=</span> <span class="n">MinY</span> <span class="o">||</span> <span class="n">y</span> <span class="o">+</span> <span class="mi">3</span> <span class="o">&gt;=</span> <span class="n">EndY</span> <span class="o">||</span> <span class="n">cell</span><span class="p">(</span><span class="n">out</span><span class="p">,</span> <span class="n">x</span><span class="p">,</span> <span class="n">y</span> <span class="o">-</span> <span class="mi">1</span><span class="p">,</span> <span class="n">z</span><span class="p">)</span> <span class="o">!=</span> <span class="n">Grass</span><span class="p">)</span>
+        <span class="k">return</span> <span class="nb">false</span><span class="p">;</span>
+    <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">h</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">h</span> <span class="o">&lt;</span> <span class="mi">3</span><span class="p">;</span> <span class="o">++</span><span class="n">h</span><span class="p">)</span>
+        <span class="k">if</span> <span class="p">(</span><span class="n">cell</span><span class="p">(</span><span class="n">out</span><span class="p">,</span> <span class="n">x</span><span class="p">,</span> <span class="n">y</span> <span class="o">+</span> <span class="n">h</span><span class="p">,</span> <span class="n">z</span><span class="p">)</span> <span class="o">!=</span> <span class="n">Air</span><span class="p">)</span> <span class="k">return</span> <span class="nb">false</span><span class="p">;</span>
+    <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">dx</span> <span class="o">=</span> <span class="o">-</span><span class="mi">1</span><span class="p">;</span> <span class="n">dx</span> <span class="o">&lt;=</span> <span class="mi">1</span><span class="p">;</span> <span class="o">++</span><span class="n">dx</span><span class="p">)</span>
+        <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">dz</span> <span class="o">=</span> <span class="o">-</span><span class="mi">1</span><span class="p">;</span> <span class="n">dz</span> <span class="o">&lt;=</span> <span class="mi">1</span><span class="p">;</span> <span class="o">++</span><span class="n">dz</span><span class="p">)</span>
+            <span class="k">if</span> <span class="p">(</span><span class="n">cell</span><span class="p">(</span><span class="n">out</span><span class="p">,</span> <span class="n">x</span> <span class="o">+</span> <span class="n">dx</span><span class="p">,</span> <span class="n">y</span> <span class="o">+</span> <span class="mi">3</span><span class="p">,</span> <span class="n">z</span> <span class="o">+</span> <span class="n">dz</span><span class="p">)</span> <span class="o">!=</span> <span class="n">Air</span><span class="p">)</span> <span class="k">return</span> <span class="nb">false</span><span class="p">;</span>
+
+    <span class="n">cell</span><span class="p">(</span><span class="n">out</span><span class="p">,</span> <span class="n">x</span><span class="p">,</span> <span class="n">y</span> <span class="o">-</span> <span class="mi">1</span><span class="p">,</span> <span class="n">z</span><span class="p">)</span> <span class="o">=</span> <span class="n">Dirt</span><span class="p">;</span>
+    <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">h</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">h</span> <span class="o">&lt;</span> <span class="mi">3</span><span class="p">;</span> <span class="o">++</span><span class="n">h</span><span class="p">)</span> <span class="n">cell</span><span class="p">(</span><span class="n">out</span><span class="p">,</span> <span class="n">x</span><span class="p">,</span> <span class="n">y</span> <span class="o">+</span> <span class="n">h</span><span class="p">,</span> <span class="n">z</span><span class="p">)</span> <span class="o">=</span> <span class="n">Wood</span><span class="p">;</span>
+    <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">dx</span> <span class="o">=</span> <span class="o">-</span><span class="mi">1</span><span class="p">;</span> <span class="n">dx</span> <span class="o">&lt;=</span> <span class="mi">1</span><span class="p">;</span> <span class="o">++</span><span class="n">dx</span><span class="p">)</span>
+        <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">dz</span> <span class="o">=</span> <span class="o">-</span><span class="mi">1</span><span class="p">;</span> <span class="n">dz</span> <span class="o">&lt;=</span> <span class="mi">1</span><span class="p">;</span> <span class="o">++</span><span class="n">dz</span><span class="p">)</span>
+            <span class="n">cell</span><span class="p">(</span><span class="n">out</span><span class="p">,</span> <span class="n">x</span> <span class="o">+</span> <span class="n">dx</span><span class="p">,</span> <span class="n">y</span> <span class="o">+</span> <span class="mi">3</span><span class="p">,</span> <span class="n">z</span> <span class="o">+</span> <span class="n">dz</span><span class="p">)</span> <span class="o">=</span> <span class="n">Leaf</span><span class="p">;</span>
+    <span class="k">return</span> <span class="nb">true</span><span class="p">;</span>
+<span class="p">}</span>
 </code></pre></div></div>
 
+<p>先检查整棵树占据的所有格子，任何一格受阻都不改土。先写入的树拥有重叠位置，后来的整棵放弃。对于 P，树干占 68～70，树冠在 71，最右一列进入 B。实验用 <code class="language-plaintext highlighter-rouge">std::set</code> 统一提交顺序。真实流送若只在各批内部排序，仍可能因批次边界不同而得到不同结果。要跨批复现，可按目标区块枚举所有会覆盖它的起点，用稳定优先级裁决重叠，再发布目标区块。</p>
+
+<h3 id="63-生成提交与读档保护">6.3 生成提交与读档保护</h3>
+
+<p>把整个生成区域先留在私有副本里。若邻区缺席、分配失败或构建抛错，调用者的活动地形不受影响。实验只有一个固定群系，外圈只登记依赖，无需分配方块数组。用生成完的区域充当存档快照，恢复它时保留玩家写入，不再重跑摆放。</p>
+
+<div class="language-cpp highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="n">Region</span> <span class="nf">generate</span><span class="p">(</span><span class="k">const</span> <span class="n">Plan</span><span class="o">&amp;</span> <span class="n">plan</span><span class="p">,</span> <span class="n">Seeds</span> <span class="n">seeds</span><span class="p">,</span> <span class="n">Sampler</span> <span class="n">sample</span><span class="p">)</span> <span class="p">{</span>
+    <span class="n">Region</span> <span class="n">result</span><span class="p">;</span>
+    <span class="k">for</span> <span class="p">(</span><span class="n">Key</span> <span class="n">key</span> <span class="o">:</span> <span class="n">plan</span><span class="p">.</span><span class="n">terrainOrder</span><span class="p">)</span> <span class="p">{</span>
+        <span class="n">Chunk</span> <span class="n">c</span> <span class="o">=</span> <span class="n">fill</span><span class="p">(</span><span class="n">key</span><span class="p">,</span> <span class="n">seeds</span><span class="p">.</span><span class="n">terrain</span><span class="p">,</span> <span class="n">sample</span><span class="p">,</span> <span class="n">material</span><span class="p">);</span>
+        <span class="n">cover</span><span class="p">(</span><span class="n">c</span><span class="p">,</span> <span class="n">key</span><span class="p">,</span> <span class="n">seeds</span><span class="p">.</span><span class="n">terrain</span><span class="p">);</span>
+        <span class="n">result</span><span class="p">.</span><span class="n">emplace</span><span class="p">(</span><span class="n">key</span><span class="p">,</span> <span class="n">std</span><span class="o">::</span><span class="n">move</span><span class="p">(</span><span class="n">c</span><span class="p">));</span>
+    <span class="p">}</span>
+    <span class="k">const</span> <span class="k">auto</span> <span class="n">list</span> <span class="o">=</span> <span class="n">candidates</span><span class="p">(</span><span class="n">result</span><span class="p">,</span> <span class="n">plan</span><span class="p">,</span> <span class="n">seeds</span><span class="p">.</span><span class="n">trees</span><span class="p">);</span>
+    <span class="k">for</span> <span class="p">(</span><span class="k">const</span> <span class="k">auto</span><span class="o">&amp;</span> <span class="n">root</span> <span class="o">:</span> <span class="n">list</span><span class="p">)</span> <span class="n">plant</span><span class="p">(</span><span class="n">result</span><span class="p">,</span> <span class="n">root</span><span class="p">);</span>
+    <span class="k">return</span> <span class="n">result</span><span class="p">;</span>
+<span class="p">}</span>
+<span class="kt">bool</span> <span class="nf">identical</span><span class="p">(</span><span class="k">const</span> <span class="n">Region</span><span class="o">&amp;</span> <span class="n">a</span><span class="p">,</span> <span class="k">const</span> <span class="n">Region</span><span class="o">&amp;</span> <span class="n">b</span><span class="p">)</span> <span class="p">{</span>
+    <span class="k">if</span> <span class="p">(</span><span class="n">a</span><span class="p">.</span><span class="n">size</span><span class="p">()</span> <span class="o">!=</span> <span class="n">b</span><span class="p">.</span><span class="n">size</span><span class="p">())</span> <span class="k">return</span> <span class="nb">false</span><span class="p">;</span>
+    <span class="k">for</span> <span class="p">(</span><span class="k">const</span> <span class="k">auto</span><span class="o">&amp;</span> <span class="p">[</span><span class="n">k</span><span class="p">,</span> <span class="n">c</span><span class="p">]</span> <span class="o">:</span> <span class="n">a</span><span class="p">)</span> <span class="p">{</span>
+        <span class="k">auto</span> <span class="n">it</span> <span class="o">=</span> <span class="n">b</span><span class="p">.</span><span class="n">find</span><span class="p">(</span><span class="n">k</span><span class="p">);</span>
+        <span class="k">if</span> <span class="p">(</span><span class="n">it</span> <span class="o">==</span> <span class="n">b</span><span class="p">.</span><span class="n">end</span><span class="p">()</span> <span class="o">||</span> <span class="n">it</span><span class="o">-&gt;</span><span class="n">second</span><span class="p">.</span><span class="n">cells</span> <span class="o">!=</span> <span class="n">c</span><span class="p">.</span><span class="n">cells</span><span class="p">)</span> <span class="k">return</span> <span class="nb">false</span><span class="p">;</span>
+    <span class="p">}</span>
+    <span class="k">return</span> <span class="nb">true</span><span class="p">;</span>
+<span class="p">}</span>
+</code></pre></div></div>
+
+<p><code class="language-plaintext highlighter-rouge">generate</code> 只接收全新的一批任务。12 个区块的方块数组共占 <code class="language-plaintext highlighter-rouge">12 × 98,304 × 1 = 1,179,648</code> 字节，即 1.125 MiB。对照两次输出时至少需要两份数组，尚未计入中间切面和容器开销。把它接到存档系统时，先判断哪些起点已完成，禁止用新生成的邻块覆盖已保存的玩家区域。持久化阶段进度时绑定阶段表版本。若新版本插入了雕刻阶段，旧存档里的编号 3 就可能变了含义，必须先做映射或继续沿用旧规则。</p>
+
+<p>完整管线在生态后申请光照票据。光照返回后检查临时区块、前序进度、坐标和世界代次，关闭生成期写权限，增加引用并排入安装队列。主线程先登记坐标，再通知物理、执行流体后处理、恢复流体定时更新并标脏渲染。取消安装时归还引用和票据。树叶已在 B 的临时数组里却还看不见时，先查 B 是否进入活动表。</p>
+
+<h2 id="7-地形复现与差异定位">7. 地形复现与差异定位</h2>
+
+<h3 id="71-两种到达顺序的对照">7.1 两种到达顺序的对照</h3>
+
+<p>以下入口先用平地查高度，再比公共面和全区块的解析解，最后反转 A、B 的请求顺序。两次实验按各自首次请求地表的次序填充，断言执行顺序确实不同、所需阶段集合相同。生态写入再按起点统一排序。末尾直接复制已经生成的区域，模拟恢复后的数据，和同种子重新生成做对照。</p>
+
+<div class="language-cpp highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="kt">bool</span> <span class="nf">sameEdge</span><span class="p">(</span><span class="n">Key</span> <span class="n">left</span><span class="p">,</span> <span class="n">U32</span> <span class="n">seed</span><span class="p">,</span> <span class="n">Sampler</span> <span class="n">sample</span><span class="p">,</span> <span class="kt">bool</span> <span class="n">inject</span><span class="p">)</span> <span class="p">{</span>
+    <span class="n">Key</span> <span class="n">right</span><span class="p">{</span><span class="n">left</span><span class="p">.</span><span class="n">first</span> <span class="o">+</span> <span class="mi">1</span><span class="p">,</span> <span class="n">left</span><span class="p">.</span><span class="n">second</span><span class="p">};</span>
+    <span class="n">Plane</span> <span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">;</span>
+    <span class="n">slice</span><span class="p">(</span><span class="n">a</span><span class="p">,</span> <span class="n">left</span><span class="p">.</span><span class="n">first</span> <span class="o">*</span> <span class="n">W</span> <span class="o">+</span> <span class="n">W</span><span class="p">,</span> <span class="n">left</span><span class="p">.</span><span class="n">second</span> <span class="o">*</span> <span class="n">W</span><span class="p">,</span> <span class="n">sample</span><span class="p">,</span> <span class="n">seed</span><span class="p">);</span>
+    <span class="n">slice</span><span class="p">(</span><span class="n">b</span><span class="p">,</span> <span class="n">right</span><span class="p">.</span><span class="n">first</span> <span class="o">*</span> <span class="n">W</span><span class="p">,</span> <span class="n">right</span><span class="p">.</span><span class="n">second</span> <span class="o">*</span> <span class="n">W</span><span class="p">,</span> <span class="n">sample</span><span class="p">,</span> <span class="n">seed</span><span class="p">);</span>
+    <span class="k">if</span> <span class="p">(</span><span class="n">inject</span><span class="p">)</span> <span class="n">b</span><span class="p">[</span><span class="n">slot</span><span class="p">(</span><span class="mi">16</span><span class="p">,</span> <span class="mi">2</span><span class="p">)]</span> <span class="o">+=</span> <span class="mf">0.25</span><span class="p">;</span>
+    <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">j</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">j</span> <span class="o">&lt;=</span> <span class="n">NY</span><span class="p">;</span> <span class="o">++</span><span class="n">j</span><span class="p">)</span>
+        <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">k</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">k</span> <span class="o">&lt;=</span> <span class="n">NX</span><span class="p">;</span> <span class="o">++</span><span class="n">k</span><span class="p">)</span>
+            <span class="k">if</span> <span class="p">(</span><span class="n">a</span><span class="p">[</span><span class="n">slot</span><span class="p">(</span><span class="n">j</span><span class="p">,</span> <span class="n">k</span><span class="p">)]</span> <span class="o">!=</span> <span class="n">b</span><span class="p">[</span><span class="n">slot</span><span class="p">(</span><span class="n">j</span><span class="p">,</span> <span class="n">k</span><span class="p">)])</span> <span class="p">{</span>
+                <span class="n">std</span><span class="o">::</span><span class="n">cout</span> <span class="o">&lt;&lt;</span> <span class="s">"first mismatch: "</span> <span class="o">&lt;&lt;</span> <span class="n">right</span><span class="p">.</span><span class="n">first</span> <span class="o">*</span> <span class="n">W</span> <span class="o">&lt;&lt;</span> <span class="sc">' '</span>
+                          <span class="o">&lt;&lt;</span> <span class="n">MinY</span> <span class="o">+</span> <span class="n">j</span> <span class="o">*</span> <span class="n">DY</span> <span class="o">&lt;&lt;</span> <span class="sc">' '</span> <span class="o">&lt;&lt;</span> <span class="n">right</span><span class="p">.</span><span class="n">second</span> <span class="o">*</span> <span class="n">W</span> <span class="o">+</span> <span class="n">k</span> <span class="o">*</span> <span class="n">DX</span>
+                          <span class="o">&lt;&lt;</span> <span class="s">" left="</span> <span class="o">&lt;&lt;</span> <span class="n">a</span><span class="p">[</span><span class="n">slot</span><span class="p">(</span><span class="n">j</span><span class="p">,</span> <span class="n">k</span><span class="p">)]</span>
+                          <span class="o">&lt;&lt;</span> <span class="s">" right="</span> <span class="o">&lt;&lt;</span> <span class="n">b</span><span class="p">[</span><span class="n">slot</span><span class="p">(</span><span class="n">j</span><span class="p">,</span> <span class="n">k</span><span class="p">)]</span> <span class="o">&lt;&lt;</span> <span class="sc">'\n'</span><span class="p">;</span>
+                <span class="k">return</span> <span class="nb">false</span><span class="p">;</span>
+            <span class="p">}</span>
+    <span class="k">return</span> <span class="nb">true</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">void</span> <span class="nf">run</span><span class="p">()</span> <span class="p">{</span>
+    <span class="k">const</span> <span class="n">Key</span> <span class="n">A</span><span class="p">{</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">},</span> <span class="n">B</span><span class="p">{</span><span class="mi">1</span><span class="p">,</span> <span class="mi">0</span><span class="p">};</span>
+    <span class="k">const</span> <span class="n">Seeds</span> <span class="n">seeds</span><span class="p">{</span><span class="mi">27</span><span class="p">,</span> <span class="mi">300</span><span class="p">};</span>
+    <span class="k">const</span> <span class="n">Chunk</span> <span class="n">f</span> <span class="o">=</span> <span class="n">flat</span><span class="p">(</span><span class="mi">6</span><span class="p">,</span> <span class="p">{</span> <span class="p">{</span><span class="n">Rock</span><span class="p">,</span> <span class="mi">2</span><span class="p">},</span> <span class="p">{</span><span class="n">Dirt</span><span class="p">,</span> <span class="mi">3</span><span class="p">},</span> <span class="p">{</span><span class="n">Grass</span><span class="p">,</span> <span class="mi">1</span><span class="p">}</span> <span class="p">});</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">f</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span> <span class="o">==</span> <span class="n">Rock</span> <span class="o">&amp;&amp;</span> <span class="n">f</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span> <span class="o">==</span> <span class="n">Dirt</span> <span class="o">&amp;&amp;</span>
+          <span class="n">f</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">5</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span> <span class="o">==</span> <span class="n">Grass</span> <span class="o">&amp;&amp;</span> <span class="n">f</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">6</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span> <span class="o">==</span> <span class="n">Air</span><span class="p">,</span> <span class="s">"flat"</span><span class="p">);</span>
+    <span class="kt">bool</span> <span class="n">refused</span> <span class="o">=</span> <span class="nb">false</span><span class="p">;</span>
+    <span class="k">try</span> <span class="p">{</span> <span class="n">flat</span><span class="p">(</span><span class="mi">6</span><span class="p">,</span> <span class="p">{});</span> <span class="p">}</span> <span class="k">catch</span> <span class="p">(</span><span class="k">const</span> <span class="n">std</span><span class="o">::</span><span class="n">runtime_error</span><span class="o">&amp;</span><span class="p">)</span> <span class="p">{</span> <span class="n">refused</span> <span class="o">=</span> <span class="nb">true</span><span class="p">;</span> <span class="p">}</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">refused</span> <span class="o">&amp;&amp;</span> <span class="n">Chunk</span><span class="p">{}.</span><span class="n">at</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">5</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span> <span class="o">==</span> <span class="n">Air</span><span class="p">,</span> <span class="s">"empty and invalid flat"</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">sameEdge</span><span class="p">(</span><span class="n">A</span><span class="p">,</span> <span class="mi">27</span><span class="p">,</span> <span class="n">slope</span><span class="p">,</span> <span class="nb">false</span><span class="p">)</span> <span class="o">&amp;&amp;</span> <span class="o">!</span><span class="n">sameEdge</span><span class="p">(</span><span class="n">A</span><span class="p">,</span> <span class="mi">27</span><span class="p">,</span> <span class="n">slope</span><span class="p">,</span> <span class="nb">true</span><span class="p">),</span>
+          <span class="s">"seam control"</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">sameEdge</span><span class="p">({</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">},</span> <span class="mi">27</span><span class="p">,</span> <span class="n">landscape</span><span class="p">,</span> <span class="nb">false</span><span class="p">),</span> <span class="s">"negative boundary"</span><span class="p">);</span>
+    <span class="n">Plane</span> <span class="n">l</span><span class="p">,</span> <span class="n">r</span><span class="p">,</span> <span class="n">far</span><span class="p">;</span>
+    <span class="n">slice</span><span class="p">(</span><span class="n">l</span><span class="p">,</span> <span class="mi">12</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="n">slope</span><span class="p">,</span> <span class="mi">27</span><span class="p">);</span>
+    <span class="n">slice</span><span class="p">(</span><span class="n">r</span><span class="p">,</span> <span class="mi">16</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="n">slope</span><span class="p">,</span> <span class="mi">27</span><span class="p">);</span>
+    <span class="n">slice</span><span class="p">(</span><span class="n">far</span><span class="p">,</span> <span class="mi">20</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="n">slope</span><span class="p">,</span> <span class="mi">27</span><span class="p">);</span>
+    <span class="k">const</span> <span class="kt">double</span> <span class="n">p</span> <span class="o">=</span> <span class="n">density</span><span class="p">(</span><span class="n">l</span><span class="p">,</span> <span class="n">r</span><span class="p">,</span> <span class="mi">16</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mf">0.75</span><span class="p">,</span> <span class="mf">0.375</span><span class="p">,</span> <span class="mf">0.25</span><span class="p">);</span>
+    <span class="k">const</span> <span class="kt">double</span> <span class="n">q</span> <span class="o">=</span> <span class="n">density</span><span class="p">(</span><span class="n">r</span><span class="p">,</span> <span class="n">far</span><span class="p">,</span> <span class="mi">16</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mf">0.375</span><span class="p">,</span> <span class="mf">0.25</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">p</span> <span class="o">==</span> <span class="mf">0.125</span> <span class="o">&amp;&amp;</span> <span class="n">q</span> <span class="o">==</span> <span class="mi">0</span> <span class="o">&amp;&amp;</span> <span class="n">q</span> <span class="o">==</span> <span class="n">density</span><span class="p">(</span><span class="n">l</span><span class="p">,</span> <span class="n">r</span><span class="p">,</span> <span class="mi">16</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mf">0.375</span><span class="p">,</span> <span class="mf">0.25</span><span class="p">),</span>
+          <span class="s">"interpolation"</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">choose</span><span class="p">(</span><span class="mi">67</span><span class="p">,</span> <span class="n">q</span><span class="p">,</span> <span class="mi">63</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span> <span class="o">==</span> <span class="n">Air</span> <span class="o">&amp;&amp;</span> <span class="n">choose</span><span class="p">(</span><span class="mi">67</span><span class="p">,</span> <span class="n">q</span><span class="p">,</span> <span class="mi">68</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span> <span class="o">==</span> <span class="n">Water</span> <span class="o">&amp;&amp;</span>
+          <span class="n">choose</span><span class="p">(</span><span class="mi">67</span><span class="p">,</span> <span class="n">q</span><span class="p">,</span> <span class="mi">68</span><span class="p">,</span> <span class="mf">0.01</span><span class="p">)</span> <span class="o">==</span> <span class="n">Rock</span> <span class="o">&amp;&amp;</span> <span class="n">choose</span><span class="p">(</span><span class="o">-</span><span class="mi">55</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">63</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span> <span class="o">==</span> <span class="n">Lava</span><span class="p">,</span>
+          <span class="s">"aquifer"</span><span class="p">);</span>
+    <span class="n">Chunk</span> <span class="n">raw</span> <span class="o">=</span> <span class="n">fill</span><span class="p">(</span><span class="n">A</span><span class="p">,</span> <span class="n">seeds</span><span class="p">.</span><span class="n">terrain</span><span class="p">,</span> <span class="n">slope</span><span class="p">,</span> <span class="n">material</span><span class="p">);</span>
+    <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">y</span> <span class="o">=</span> <span class="n">MinY</span><span class="p">;</span> <span class="n">y</span> <span class="o">&lt;</span> <span class="n">EndY</span><span class="p">;</span> <span class="o">++</span><span class="n">y</span><span class="p">)</span>
+        <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">x</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">x</span> <span class="o">&lt;</span> <span class="n">W</span><span class="p">;</span> <span class="o">++</span><span class="n">x</span><span class="p">)</span>
+            <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">z</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">z</span> <span class="o">&lt;</span> <span class="n">W</span><span class="p">;</span> <span class="o">++</span><span class="n">z</span><span class="p">)</span>
+                <span class="n">check</span><span class="p">(</span><span class="n">raw</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">z</span><span class="p">)</span> <span class="o">==</span> <span class="n">material</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">z</span><span class="p">,</span> <span class="n">slope</span><span class="p">(</span><span class="mi">27</span><span class="p">,</span> <span class="n">x</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">z</span><span class="p">)),</span>
+                      <span class="s">"slice traversal"</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">raw</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="mi">15</span><span class="p">,</span> <span class="mi">67</span><span class="p">,</span> <span class="mi">9</span><span class="p">)</span> <span class="o">==</span> <span class="n">Rock</span><span class="p">,</span> <span class="s">"bare"</span><span class="p">);</span>
+    <span class="n">Chunk</span> <span class="n">wet</span> <span class="o">=</span> <span class="n">raw</span><span class="p">;</span>
+    <span class="n">wet</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="mi">15</span><span class="p">,</span> <span class="mi">68</span><span class="p">,</span> <span class="mi">9</span><span class="p">)</span> <span class="o">=</span> <span class="n">Water</span><span class="p">;</span>
+    <span class="n">cover</span><span class="p">(</span><span class="n">wet</span><span class="p">,</span> <span class="n">A</span><span class="p">,</span> <span class="mi">27</span><span class="p">);</span>
+    <span class="n">cover</span><span class="p">(</span><span class="n">raw</span><span class="p">,</span> <span class="n">A</span><span class="p">,</span> <span class="mi">27</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">raw</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="mi">15</span><span class="p">,</span> <span class="mi">67</span><span class="p">,</span> <span class="mi">9</span><span class="p">)</span> <span class="o">==</span> <span class="n">Grass</span> <span class="o">&amp;&amp;</span> <span class="n">wet</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="mi">15</span><span class="p">,</span> <span class="mi">67</span><span class="p">,</span> <span class="mi">9</span><span class="p">)</span> <span class="o">==</span> <span class="n">Dirt</span> <span class="o">&amp;&amp;</span>
+          <span class="n">raw</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="mi">15</span><span class="p">,</span> <span class="mi">65</span><span class="p">,</span> <span class="mi">9</span><span class="p">)</span> <span class="o">==</span> <span class="n">Dirt</span> <span class="o">&amp;&amp;</span> <span class="n">raw</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="mi">15</span><span class="p">,</span> <span class="mi">64</span><span class="p">,</span> <span class="mi">9</span><span class="p">)</span> <span class="o">==</span> <span class="n">Rock</span><span class="p">,</span> <span class="s">"cover"</span><span class="p">);</span>
+    <span class="n">std</span><span class="o">::</span><span class="n">cout</span> <span class="o">&lt;&lt;</span> <span class="s">"P="</span> <span class="o">&lt;&lt;</span> <span class="n">p</span> <span class="o">&lt;&lt;</span> <span class="s">" Q="</span> <span class="o">&lt;&lt;</span> <span class="n">q</span> <span class="o">&lt;&lt;</span> <span class="s">" shared="</span> <span class="o">&lt;&lt;</span> <span class="n">r</span><span class="p">.</span><span class="n">size</span><span class="p">()</span> <span class="o">&lt;&lt;</span> <span class="sc">'\n'</span><span class="p">;</span>
+
+    <span class="n">Plan</span> <span class="n">ab</span><span class="p">,</span> <span class="n">ba</span><span class="p">;</span>
+    <span class="n">ab</span><span class="p">.</span><span class="n">request</span><span class="p">(</span><span class="n">A</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">ab</span><span class="p">.</span><span class="n">count</span><span class="p">(</span><span class="mi">2</span><span class="p">)</span> <span class="o">==</span> <span class="mi">9</span> <span class="o">&amp;&amp;</span> <span class="n">ab</span><span class="p">.</span><span class="n">count</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span> <span class="o">==</span> <span class="mi">16</span><span class="p">,</span> <span class="s">"dependency rings"</span><span class="p">);</span>
+    <span class="n">ab</span><span class="p">.</span><span class="n">request</span><span class="p">(</span><span class="n">B</span><span class="p">);</span>
+    <span class="n">ba</span><span class="p">.</span><span class="n">request</span><span class="p">(</span><span class="n">B</span><span class="p">);</span>
+    <span class="n">ba</span><span class="p">.</span><span class="n">request</span><span class="p">(</span><span class="n">A</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">ab</span><span class="p">.</span><span class="n">count</span><span class="p">(</span><span class="mi">2</span><span class="p">)</span> <span class="o">==</span> <span class="mi">12</span> <span class="o">&amp;&amp;</span> <span class="n">ab</span><span class="p">.</span><span class="n">count</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span> <span class="o">==</span> <span class="mi">18</span> <span class="o">&amp;&amp;</span> <span class="n">ab</span><span class="p">.</span><span class="n">origins</span><span class="p">.</span><span class="n">size</span><span class="p">()</span> <span class="o">==</span> <span class="mi">6</span><span class="p">,</span>
+          <span class="s">"merged dependencies"</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">ab</span><span class="p">.</span><span class="n">terrainOrder</span><span class="p">.</span><span class="n">size</span><span class="p">()</span> <span class="o">==</span> <span class="mi">12</span> <span class="o">&amp;&amp;</span> <span class="n">ba</span><span class="p">.</span><span class="n">terrainOrder</span><span class="p">.</span><span class="n">size</span><span class="p">()</span> <span class="o">==</span> <span class="mi">12</span> <span class="o">&amp;&amp;</span>
+          <span class="n">ab</span><span class="p">.</span><span class="n">terrainOrder</span> <span class="o">!=</span> <span class="n">ba</span><span class="p">.</span><span class="n">terrainOrder</span> <span class="o">&amp;&amp;</span> <span class="n">ab</span><span class="p">.</span><span class="n">needed</span> <span class="o">==</span> <span class="n">ba</span><span class="p">.</span><span class="n">needed</span><span class="p">,</span>
+          <span class="s">"different fill order, same dependencies"</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">landing</span><span class="p">(</span><span class="n">seeds</span><span class="p">.</span><span class="n">trees</span><span class="p">,</span> <span class="n">A</span><span class="p">)</span> <span class="o">==</span> <span class="n">Key</span><span class="p">{</span><span class="mi">15</span><span class="p">,</span> <span class="mi">9</span><span class="p">},</span> <span class="s">"root"</span><span class="p">);</span>
+    <span class="n">Region</span> <span class="n">world</span> <span class="o">=</span> <span class="n">generate</span><span class="p">(</span><span class="n">ab</span><span class="p">,</span> <span class="n">seeds</span><span class="p">,</span> <span class="n">slope</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">identical</span><span class="p">(</span><span class="n">world</span><span class="p">,</span> <span class="n">generate</span><span class="p">(</span><span class="n">ba</span><span class="p">,</span> <span class="n">seeds</span><span class="p">,</span> <span class="n">slope</span><span class="p">)),</span> <span class="s">"arrival order"</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">cell</span><span class="p">(</span><span class="n">world</span><span class="p">,</span> <span class="mi">15</span><span class="p">,</span> <span class="mi">67</span><span class="p">,</span> <span class="mi">9</span><span class="p">)</span> <span class="o">==</span> <span class="n">Dirt</span> <span class="o">&amp;&amp;</span> <span class="n">cell</span><span class="p">(</span><span class="n">world</span><span class="p">,</span> <span class="mi">15</span><span class="p">,</span> <span class="mi">68</span><span class="p">,</span> <span class="mi">9</span><span class="p">)</span> <span class="o">==</span> <span class="n">Wood</span> <span class="o">&amp;&amp;</span>
+          <span class="n">cell</span><span class="p">(</span><span class="n">world</span><span class="p">,</span> <span class="mi">16</span><span class="p">,</span> <span class="mi">67</span><span class="p">,</span> <span class="mi">9</span><span class="p">)</span> <span class="o">==</span> <span class="n">Air</span> <span class="o">&amp;&amp;</span> <span class="n">cell</span><span class="p">(</span><span class="n">world</span><span class="p">,</span> <span class="mi">16</span><span class="p">,</span> <span class="mi">66</span><span class="p">,</span> <span class="mi">9</span><span class="p">)</span> <span class="o">==</span> <span class="n">Grass</span> <span class="o">&amp;&amp;</span>
+          <span class="n">cell</span><span class="p">(</span><span class="n">world</span><span class="p">,</span> <span class="mi">16</span><span class="p">,</span> <span class="mi">71</span><span class="p">,</span> <span class="mi">9</span><span class="p">)</span> <span class="o">==</span> <span class="n">Leaf</span><span class="p">,</span> <span class="s">"crossing crown"</span><span class="p">);</span>
+    <span class="n">std</span><span class="o">::</span><span class="n">cout</span> <span class="o">&lt;&lt;</span> <span class="s">"terrain="</span> <span class="o">&lt;&lt;</span> <span class="n">world</span><span class="p">.</span><span class="n">size</span><span class="p">()</span> <span class="o">&lt;&lt;</span> <span class="s">" origins="</span> <span class="o">&lt;&lt;</span> <span class="n">ab</span><span class="p">.</span><span class="n">origins</span><span class="p">.</span><span class="n">size</span><span class="p">()</span>
+              <span class="o">&lt;&lt;</span> <span class="s">" order=equal</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+    <span class="n">Region</span> <span class="n">blocked</span> <span class="o">=</span> <span class="n">world</span><span class="p">;</span>
+    <span class="n">cell</span><span class="p">(</span><span class="n">blocked</span><span class="p">,</span> <span class="mi">15</span><span class="p">,</span> <span class="mi">67</span><span class="p">,</span> <span class="mi">9</span><span class="p">)</span> <span class="o">=</span> <span class="n">Grass</span><span class="p">;</span>
+    <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">y</span> <span class="o">=</span> <span class="mi">68</span><span class="p">;</span> <span class="n">y</span> <span class="o">&lt;=</span> <span class="mi">70</span><span class="p">;</span> <span class="o">++</span><span class="n">y</span><span class="p">)</span> <span class="n">cell</span><span class="p">(</span><span class="n">blocked</span><span class="p">,</span> <span class="mi">15</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="mi">9</span><span class="p">)</span> <span class="o">=</span> <span class="n">Air</span><span class="p">;</span>
+    <span class="n">check</span><span class="p">(</span><span class="o">!</span><span class="n">plant</span><span class="p">(</span><span class="n">blocked</span><span class="p">,</span> <span class="p">{</span><span class="mi">15</span><span class="p">,</span> <span class="mi">68</span><span class="p">,</span> <span class="mi">9</span><span class="p">})</span> <span class="o">&amp;&amp;</span> <span class="n">cell</span><span class="p">(</span><span class="n">blocked</span><span class="p">,</span> <span class="mi">15</span><span class="p">,</span> <span class="mi">67</span><span class="p">,</span> <span class="mi">9</span><span class="p">)</span> <span class="o">==</span> <span class="n">Grass</span> <span class="o">&amp;&amp;</span>
+          <span class="n">cell</span><span class="p">(</span><span class="n">blocked</span><span class="p">,</span> <span class="mi">15</span><span class="p">,</span> <span class="mi">68</span><span class="p">,</span> <span class="mi">9</span><span class="p">)</span> <span class="o">==</span> <span class="n">Air</span><span class="p">,</span> <span class="s">"partial tree"</span><span class="p">);</span>
+    <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">y</span> <span class="o">=</span> <span class="mi">68</span><span class="p">;</span> <span class="n">y</span> <span class="o">&lt;=</span> <span class="mi">70</span><span class="p">;</span> <span class="o">++</span><span class="n">y</span><span class="p">)</span> <span class="n">cell</span><span class="p">(</span><span class="n">world</span><span class="p">,</span> <span class="mi">15</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="mi">9</span><span class="p">)</span> <span class="o">=</span> <span class="n">Air</span><span class="p">;</span>
+    <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">x</span> <span class="o">=</span> <span class="mi">14</span><span class="p">;</span> <span class="n">x</span> <span class="o">&lt;=</span> <span class="mi">16</span><span class="p">;</span> <span class="o">++</span><span class="n">x</span><span class="p">)</span>
+        <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">z</span> <span class="o">=</span> <span class="mi">8</span><span class="p">;</span> <span class="n">z</span> <span class="o">&lt;=</span> <span class="mi">10</span><span class="p">;</span> <span class="o">++</span><span class="n">z</span><span class="p">)</span> <span class="n">cell</span><span class="p">(</span><span class="n">world</span><span class="p">,</span> <span class="n">x</span><span class="p">,</span> <span class="mi">71</span><span class="p">,</span> <span class="n">z</span><span class="p">)</span> <span class="o">=</span> <span class="n">Air</span><span class="p">;</span>
+    <span class="k">const</span> <span class="n">Region</span> <span class="n">restored</span> <span class="o">=</span> <span class="n">world</span><span class="p">;</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">cell</span><span class="p">(</span><span class="n">restored</span><span class="p">,</span> <span class="mi">16</span><span class="p">,</span> <span class="mi">71</span><span class="p">,</span> <span class="mi">9</span><span class="p">)</span> <span class="o">==</span> <span class="n">Air</span> <span class="o">&amp;&amp;</span>
+          <span class="o">!</span><span class="n">identical</span><span class="p">(</span><span class="n">restored</span><span class="p">,</span> <span class="n">generate</span><span class="p">(</span><span class="n">ab</span><span class="p">,</span> <span class="n">seeds</span><span class="p">,</span> <span class="n">slope</span><span class="p">)),</span> <span class="s">"restore"</span><span class="p">);</span>
+    <span class="k">const</span> <span class="n">Region</span> <span class="n">hills</span> <span class="o">=</span> <span class="n">generate</span><span class="p">(</span><span class="n">ab</span><span class="p">,</span> <span class="n">seeds</span><span class="p">,</span> <span class="n">landscape</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">identical</span><span class="p">(</span><span class="n">hills</span><span class="p">,</span> <span class="n">generate</span><span class="p">(</span><span class="n">ba</span><span class="p">,</span> <span class="n">seeds</span><span class="p">,</span> <span class="n">landscape</span><span class="p">)),</span> <span class="s">"noisy order"</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="o">!</span><span class="n">identical</span><span class="p">(</span><span class="n">hills</span><span class="p">,</span> <span class="n">generate</span><span class="p">(</span><span class="n">ab</span><span class="p">,</span> <span class="p">{</span><span class="mi">28</span><span class="p">,</span> <span class="mi">300</span><span class="p">},</span> <span class="n">landscape</span><span class="p">)),</span> <span class="s">"terrain seed"</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">landing</span><span class="p">(</span><span class="mi">301</span><span class="p">,</span> <span class="n">A</span><span class="p">)</span> <span class="o">!=</span> <span class="n">landing</span><span class="p">(</span><span class="mi">300</span><span class="p">,</span> <span class="n">A</span><span class="p">)</span> <span class="o">&amp;&amp;</span>
+          <span class="o">!</span><span class="n">identical</span><span class="p">(</span><span class="n">generate</span><span class="p">(</span><span class="n">ab</span><span class="p">,</span> <span class="p">{</span><span class="mi">27</span><span class="p">,</span> <span class="mi">301</span><span class="p">},</span> <span class="n">slope</span><span class="p">),</span> <span class="n">generate</span><span class="p">(</span><span class="n">ab</span><span class="p">,</span> <span class="n">seeds</span><span class="p">,</span> <span class="n">slope</span><span class="p">)),</span>
+          <span class="s">"tree seed"</span><span class="p">);</span>
+    <span class="n">std</span><span class="o">::</span><span class="n">cout</span> <span class="o">&lt;&lt;</span> <span class="s">"rock -&gt; grass -&gt; dirt, restored crown=air</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="p">}</span>
+<span class="kt">int</span> <span class="nf">main</span><span class="p">()</span> <span class="p">{</span>
+    <span class="k">try</span> <span class="p">{</span> <span class="n">run</span><span class="p">();</span> <span class="p">}</span>
+    <span class="k">catch</span> <span class="p">(</span><span class="k">const</span> <span class="n">std</span><span class="o">::</span><span class="n">exception</span><span class="o">&amp;</span> <span class="n">e</span><span class="p">)</span> <span class="p">{</span> <span class="n">std</span><span class="o">::</span><span class="n">cerr</span> <span class="o">&lt;&lt;</span> <span class="n">e</span><span class="p">.</span><span class="n">what</span><span class="p">()</span> <span class="o">&lt;&lt;</span> <span class="sc">'\n'</span><span class="p">;</span> <span class="k">return</span> <span class="mi">1</span><span class="p">;</span> <span class="p">}</span>
+<span class="p">}</span>
+</code></pre></div></div>
+
+<h3 id="72-编译运行与参数速查">7.2 编译、运行与参数速查</h3>
+
+<p>将本文 Markdown 放入新目录。在 Visual Studio 的 x64 开发者 PowerShell 中切换到该目录，执行下面的提取命令。若已经按顺序复制代码，跳过提取。</p>
+
+<div class="language-powershell highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="nv">$post</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'.\2026-12-16-Procedural-Terrain-Generation.md'</span><span class="w">
+</span><span class="nv">$md</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Get-Content</span><span class="w"> </span><span class="nt">-LiteralPath</span><span class="w"> </span><span class="nv">$post</span><span class="w"> </span><span class="nt">-Raw</span><span class="w"> </span><span class="nt">-Encoding</span><span class="w"> </span><span class="nx">UTF8</span><span class="w">
+</span><span class="nv">$blocks</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="n">regex</span><span class="p">]::</span><span class="n">Matches</span><span class="p">(</span><span class="nv">$md</span><span class="p">,</span><span class="w"> </span><span class="s1">'(?ms)^\x60{3}cpp\r?\n(.*?)^\x60{3}\r?$'</span><span class="p">)</span><span class="w">
+</span><span class="kr">if</span><span class="w"> </span><span class="p">(</span><span class="nv">$blocks</span><span class="o">.</span><span class="nf">Count</span><span class="w"> </span><span class="o">-ne</span><span class="w"> </span><span class="mi">10</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="kr">throw</span><span class="w"> </span><span class="s1">'expected 10 C++ blocks'</span><span class="w"> </span><span class="p">}</span><span class="w">
+</span><span class="nv">$cpp</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">(</span><span class="nv">$blocks</span><span class="w"> </span><span class="o">|</span><span class="w"> </span><span class="n">ForEach-Object</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="bp">$_</span><span class="o">.</span><span class="n">Groups</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="nf">Value</span><span class="w"> </span><span class="p">})</span><span class="w"> </span><span class="o">-join</span><span class="w"> </span><span class="s2">"</span><span class="se">`n</span><span class="s2">"</span><span class="w">
+</span><span class="nv">$cpp</span><span class="w"> </span><span class="o">|</span><span class="w"> </span><span class="n">Out-File</span><span class="w"> </span><span class="nt">-FilePath</span><span class="w"> </span><span class="s1">'.\terrain.cpp'</span><span class="w"> </span><span class="nt">-Encoding</span><span class="w"> </span><span class="nx">utf8</span><span class="w"> </span><span class="nt">-NoClobber</span><span class="w"> </span><span class="nt">-NoNewline</span><span class="w">
+</span></code></pre></div></div>
+
+<div class="language-powershell highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="n">cl.exe</span><span class="w"> </span><span class="nx">/nologo</span><span class="w"> </span><span class="nx">/std:c</span><span class="o">++</span><span class="nx">17</span><span class="w"> </span><span class="nx">/EHsc</span><span class="w"> </span><span class="nx">/W4</span><span class="w"> </span><span class="nx">/WX</span><span class="w"> </span><span class="nx">/O2</span><span class="w"> </span><span class="nx">/utf-8</span><span class="w"> </span><span class="nx">terrain.cpp</span><span class="w">
+</span><span class="kr">if</span><span class="w"> </span><span class="p">(</span><span class="nv">$LASTEXITCODE</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="kr">throw</span><span class="w"> </span><span class="s1">'compile failed'</span><span class="w"> </span><span class="p">}</span><span class="w">
+</span><span class="o">.</span><span class="n">\terrain.exe</span><span class="w">
+</span><span class="nx">if</span><span class="w"> </span><span class="p">(</span><span class="nv">$LASTEXITCODE</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="kr">throw</span><span class="w"> </span><span class="s1">'terrain checks failed'</span><span class="w"> </span><span class="p">}</span><span class="w">
+</span></code></pre></div></div>
+
+<p>第一行来自主动注入的错误。只改变 B 在 <code class="language-plaintext highlighter-rouge">(16,64,8)</code> 的一个角点，检查器应指出该点从 0.5 变到 0.75。若清洁样本也报告差异，程序会以非零状态退出。</p>
+
+<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>first mismatch: 16 64 8 left=0.5 right=0.75
+P=0.125 Q=0 shared=245
+terrain=12 origins=6 order=equal
+rock -&gt; grass -&gt; dirt, restored crown=air
+</code></pre></div></div>
+
+<p>参考配置和实验输入分开看。改变网格尺寸时，要一起检查过渡宽度和所需缓存。只改垂直间距，原先跨两个单元的过渡在世界里的高度也会变。</p>
+
 <table>
   <thead>
     <tr>
-      <th>验证项</th>
-      <th>结果</th>
-      <th>能说明什么</th>
+      <th>参数</th>
+      <th>参考配置或实验值</th>
+      <th>首先观察</th>
     </tr>
   </thead>
   <tbody>
     <tr>
-      <td>上面的 Python 算例</td>
-      <td>pass</td>
-      <td>P、Q 的密度、两圈依赖数和两个任务合并后的起点数符合推导</td>
+      <td>世界与密度单元</td>
+      <td>参考范围 <code class="language-plaintext highlighter-rouge">[−64,320)</code>，单元 4 × 8 × 4 格</td>
+      <td>采样数、尾部越界、薄地层能否保留</td>
     </tr>
     <tr>
-      <td>地形模块参数测试</td>
-      <td>pass</td>
-      <td>普通、平地和空世界的阶段顺序符合预期，缺少必要的平地配置会被拒绝</td>
+      <td>混合噪声采样</td>
+      <td>参考水平和垂直缩放 0.25、0.125，系数 80、160，纵向平滑倍率 8</td>
+      <td>先锁定角点，再单改一轴的频率</td>
     </tr>
     <tr>
-      <td>世界打开、保存与分阶段装配测试</td>
-      <td>pass，56 个用例</td>
-      <td>覆盖创建时的种子参数、模式选择和指定装配函数等行为</td>
+      <td>锯齿和压缩</td>
+      <td>参考频率参数 1500、负向缩放 0.5、压缩因子 0.65</td>
+      <td>峰顶细节、零点附近压力翻转</td>
     </tr>
     <tr>
-      <td>原生引擎中跨种子、跨方向的山形和树冠对照</td>
-      <td>not-run</td>
-      <td>需要实际区块快照与任务记录，前面三项无法替代</td>
+      <td>上下边界过渡</td>
+      <td>顶部目标 −0.08、宽 2、偏移 8，底部目标 0.12、宽 3、偏移 0，距离按单元计</td>
+      <td>顶部空域、底部是否封闭</td>
+    </tr>
+    <tr>
+      <td>水面、洞穴与覆土</td>
+      <td>参考海平面 63，含水层开，两类噪声洞穴关。实验覆土深度 2</td>
+      <td>岸边材料、洞底重复覆土、流体待处理量</td>
+    </tr>
+    <tr>
+      <td>随机输入</td>
+      <td>实验地形 27、树木 300</td>
+      <td>分别改成 28、301，核对角点和落点</td>
+    </tr>
+    <tr>
+      <td>生态邻域</td>
+      <td>参考半径 2 区块，实验 1 次尝试、树冠半径 1 格</td>
+      <td>等待中的唯一任务、跨界写入、重复领取</td>
     </tr>
   </tbody>
 </table>
 
-<p>想核对种子时，<code class="language-plaintext highlighter-rouge">AIGamePlay/SDK/AICoreScripts/Framework/Tests/test_voxel_runtime_open_save.lua:164 nSeed</code> 断言的是创建模块时收到的参数。它没有读到最终的 C++ 噪声采样器，也没有比较游戏中的两片山坡。</p>
+<h3 id="73-从第一处差异排查">7.3 从第一处差异排查</h3>
 
-<h3 id="72-换种子换接近方向重开存档分别查什么">7.2 换种子、换接近方向、重开存档分别查什么</h3>
-
-<p>每组实验固定程序版本、配置、世界高度和观测坐标。涉及树木时，选用已确认启用树木摆放的群系，先记录一次能长出跨界树冠的实际位置。示例里的 <code class="language-plaintext highlighter-rouge">(15, 67, 9)</code> 只是手算坐标。</p>
+<p>在实际地图中固定版本、世界高度、生成配置和观测坐标。先选一棵确认能跨区块的树，用它的实测位置替换实验坐标。从任务进入队列起记录世界代次、坐标、阶段、等待与执行时间，分别统计冷启动和已有邻区时的耗时。若增加工作线程后同一坐标的等待变短，运行时间却不变，收益发生在排队处。</p>
 
 <table>
   <thead>
     <tr>
-      <th>每次只改变一项</th>
-      <th>两次各记什么</th>
-      <th>从哪里查第一处分歧</th>
+      <th>只改一个条件</th>
+      <th>第一处检查</th>
+      <th>若这里一致，继续查</th>
     </tr>
   </thead>
   <tbody>
     <tr>
-      <td>新建两份世界，只换种子</td>
-      <td>采样器构造参数、初始化后的模块种子、生态任务种子、同一组密度角点</td>
-      <td>如果模块种子变了而角点没变，先核对第 2 章的构造时序，再检查是否重建采样器</td>
+      <td>两份新世界只换种子</td>
+      <td>采样器构造实参、初始化后的模块种子和任务种子</td>
+      <td>相同世界点的角点、树木随机序列、群系规则</td>
     </tr>
     <tr>
-      <td>两份新世界保持相同种子，分别从 A、B 接近</td>
-      <td>目标起点、置位结果、随机落点、树干与枝叶的写入坐标</td>
-      <td>调度先后可变。若起点和初始随机数相同，继续对比摆放规则消耗的随机数、脚下材料和相邻写入</td>
+      <td>同种子从不同方向接近</td>
+      <td>起点坐标、领取结果、随机抽取次序</td>
+      <td>候选碰撞、跨批写入顺序、邻区是否已完成地表</td>
     </tr>
     <tr>
-      <td>留一份砍过树的存档重开，另建一份同种子世界</td>
-      <td>读档状态、已完成阶段、生态之前与之后的方块</td>
-      <td>若重开时直接恢复了玩家编辑，转查存档。若两份都首次生成，再比生成配置</td>
+      <td>山坡边缘错一格</td>
+      <td>同一公共面上的角点和插值结果</td>
+      <td>压缩值、含水层中心、液面和压力</td>
     </tr>
     <tr>
-      <td>相同条件下检查边界两侧</td>
-      <td>x=16 公共面的四个角点、压缩后密度、含水层返回值和顶层材料</td>
-      <td>角点不同先查采样坐标和输入，相同则继续查岩壁、液面和覆盖规则</td>
+      <td>P 出现泥土</td>
+      <td>覆土时的水面记录、生态前的方块</td>
+      <td>树干是否落地，何时替换脚下草皮</td>
+    </tr>
+    <tr>
+      <td>砍掉的树重新出现</td>
+      <td>恢复还是重建、已完成阶段、起点完成标记</td>
+      <td>是否有新邻区覆盖旧存档的玩家编辑</td>
+    </tr>
+    <tr>
+      <td>一半树叶看不见</td>
+      <td>B 的最终方块数组是否有叶子</td>
+      <td>活动表、渲染通知、网格读入版本</td>
     </tr>
   </tbody>
 </table>
 
-<p>最后回到 P。它没有形成岩石，就查密度和含水层。已经是岩石却没有覆土，就查水面记录和地表规则。草皮存在却没长树，就核对起点、随机选点和树干条件。如果树叶已经写入 B，接下来要查的是区块何时进入世界，以及网格何时更新。</p>
+<p><strong>复现检查</strong></p>
 
-<p>区块从请求到装入世界的完整过程见<a href="/2026/12/16/block-world-architecture/">方块大世界的整体架构</a>。树叶写入后，哪些面要重建、哪些缓冲可以共用，见<a href="/2026/12/16/terrain-mesh-batching/">方块地形合批与局部重建</a>。</p>
+<ul>
+  <li>□ 平地在 Y 等于 6 处读到空气，负坐标的公共面与正坐标使用同一套寻址。</li>
+  <li>□ 解析斜面逐格匹配，故意损坏公共面能触发差异。</li>
+  <li>□ 先确认树木配置允许摆放，再核对起点、树根、树冠和跨界写入。</li>
+  <li>□ 分别检查恢复玩家编辑、反向接近和重新生成，记录第一个发生变化的阶段。</li>
+</ul>
+
+<p>如果叶子已经写进 B，下一处观察点在<a href="/2026/12/16/block-world-architecture/">区块安装与编辑</a>。若 B 已能查询到树叶，接着检查<a href="/2026/12/16/terrain-mesh-batching/">网格构建与局部重建</a>。</p>

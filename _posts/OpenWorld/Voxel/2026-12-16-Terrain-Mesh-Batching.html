@@ -15,167 +15,279 @@ tags:
   - "Draw Call"
   - "性能优化"
 ---
-<p>楼上和楼下的墙砖用同一张贴图，顶点也进了同一个缓冲。抓帧时仍能看到两次绘制。合批生效了吗？</p>
+<p>抓帧时选中楼下的墙，再点楼上的墙。顶点缓冲相同，索引缓冲也相同，事件列表却有两次绘制。把相机压低，楼上那次绘制消失了。这恰好说明渲染器保住了按层剔除的能力。</p>
 
-<p>把相机移到只能看见楼下的位置，再拆掉楼上最后一块砖。楼下得继续显示，楼上的砖和阴影都得消失。<strong>一份缓冲可以装两层楼的几何，渲染器仍需要知道每层从哪儿开始、画多少、覆盖哪片空间。</strong> 下面用八个顶点算出答案，再给墙上装一盏带镂空挂钩的灯，看看哪些工作能合起来做。</p>
+<p>再拆掉楼上的最后一块砖。如果镜头拉远又看见那堵墙，问题就从“共用了什么”变成了“谁还持有上一次构建的结果”。<strong>用缓冲编号确认几何共享，用索引区间确认画的是哪一层，用构建版本确认旧墙何时消失。</strong></p>
+
+<p>本文跟踪一种按区块列编译、按高度段绘制的客户端。材质和范围规则依据 2026 年 12 月核对的实现，第 6 章另比较一种屏幕尺寸剔除策略。把文中 <code class="language-plaintext highlighter-rouge">cpp</code> 代码块顺序合成 <code class="language-plaintext highlighter-rouge">mesh.cpp</code>，用 C++17 在 CPU 上生成顶点、索引和绘制范围，检查剔除与替换。实际提交次数和耗时留给第 7 章的抓帧实验。</p>
 
 <p><strong>目录</strong></p>
 
 <!-- toc:begin -->
 <ul>
-  <li><a href="#1-两层楼共用网格后还要画几次">1. 两层楼共用网格后还要画几次</a>
+  <li><a href="#1-两层楼的绘制单元">1. 两层楼的绘制单元</a>
     <ul>
-      <li><a href="#11-去掉两张内面能省几次提交">1.1 去掉两张内面能省几次提交</a></li>
-      <li><a href="#12-从按列编译到按层绘制">1.2 从按列编译到按层绘制</a></li>
+      <li><a href="#11-面缓冲与绘制命令">1.1 面、缓冲与绘制命令</a></li>
+      <li><a href="#12-从脏段到可见图元">1.2 从脏段到可见图元</a></li>
     </ul>
   </li>
-  <li><a href="#2-楼上的第一个索引为什么是四">2. 楼上的第一个索引为什么是四</a>
+  <li><a href="#2-材质分组与索引容量">2. 材质分组与索引容量</a>
     <ul>
-      <li><a href="#21-两个四边形怎样写进同一份缓冲">2.1 两个四边形怎样写进同一份缓冲</a></li>
-      <li><a href="#22-顶点基址索引偏移与包围盒怎样配合">2.2 顶点基址、索引偏移与包围盒怎样配合</a></li>
+      <li><a href="#21-分组键与透明顺序">2.1 分组键与透明顺序</a></li>
+      <li><a href="#22-缓冲选择与容量上限">2.2 缓冲选择与容量上限</a></li>
     </ul>
   </li>
-  <li><a href="#3-同一张纹理为何仍要拆批">3. 同一张纹理为何仍要拆批</a>
+  <li><a href="#3-索引拼接与分层剔除">3. 索引拼接与分层剔除</a>
     <ul>
-      <li><a href="#31-材质匹配顶点容量和透明顺序">3.1 材质匹配、顶点容量和透明顺序</a></li>
-      <li><a href="#32-动态参数如何跟随各自的绘制范围">3.2 动态参数如何跟随各自的绘制范围</a></li>
+      <li><a href="#31-顶点基址与索引起点">3.1 顶点基址与索引起点</a></li>
+      <li><a href="#32-普通范围与动态参数">3.2 普通范围与动态参数</a></li>
+      <li><a href="#33-包围盒与绘制验证">3.3 包围盒与绘制验证</a></li>
     </ul>
   </li>
-  <li><a href="#4-静态木牌和长灯怎样并入地形">4. 静态木牌和长灯怎样并入地形</a>
+  <li><a href="#4-静态挂件与地形网格">4. 静态挂件与地形网格</a>
     <ul>
-      <li><a href="#41-挂点与模型条件怎样决定对象归属">4.1 挂点与模型条件怎样决定对象归属</a></li>
-      <li><a href="#42-主线程交出快照后如何变换顶点">4.2 主线程交出快照后如何变换顶点</a></li>
-      <li><a href="#43-灯身正常而灯钩消失时先查哪条材质路径">4.3 灯身正常而灯钩消失时先查哪条材质路径</a></li>
+      <li><a href="#41-模型资格与快照交接">4.1 模型资格与快照交接</a></li>
+      <li><a href="#42-挂点变换与法线">4.2 挂点变换与法线</a></li>
+      <li><a href="#43-灯身与灯钩的材质">4.3 灯身与灯钩的材质</a></li>
     </ul>
   </li>
-  <li><a href="#5-拆掉楼上最后一块砖后谁清理旧网格">5. 拆掉楼上最后一块砖后谁清理旧网格</a>
+  <li><a href="#5-编辑后的局部重建">5. 编辑后的局部重建</a>
     <ul>
-      <li><a href="#51-一格改动会标记几个段实际编译几层">5.1 一格改动会标记几个段，实际编译几层</a></li>
-      <li><a href="#52-空层空列和切换挂点怎样处理旧数据">5.2 空层、空列和切换挂点怎样处理旧数据</a></li>
+      <li><a href="#51-标脏范围与编译粒度">5.1 标脏范围与编译粒度</a></li>
+      <li><a href="#52-空结果与过期任务">5.2 空结果与过期任务</a></li>
+      <li><a href="#53-近景远景与阴影">5.3 近景、远景与阴影</a></li>
     </ul>
   </li>
-  <li><a href="#6-合批收益怎样随视距和编辑频率变化">6. 合批收益怎样随视距和编辑频率变化</a>
+  <li><a href="#6-合批代价与剔除策略">6. 合批代价与剔除策略</a>
     <ul>
-      <li><a href="#61-miniblock2-怎样合并屏幕尺寸剔除条件">6.1 MiniBlock2 怎样合并屏幕尺寸剔除条件</a></li>
-      <li><a href="#62-对照抓帧和重建耗时估算回本帧数">6.2 对照抓帧和重建耗时估算回本帧数</a>
+      <li><a href="#61-屏幕尺寸的合并规则">6.1 屏幕尺寸的合并规则</a></li>
+      <li><a href="#62-编辑频率与回本帧数">6.2 编辑频率与回本帧数</a></li>
+    </ul>
+  </li>
+  <li><a href="#7-双层楼实验与抓帧排障">7. 双层楼实验与抓帧排障</a>
+    <ul>
+      <li><a href="#71-缓冲与重建回归">7.1 缓冲与重建回归</a></li>
+      <li><a href="#72-编译与抓帧步骤">7.2 编译与抓帧步骤</a></li>
+      <li><a href="#73-异常定位与验收">7.3 异常定位与验收</a>
 <!-- toc:end --></li>
     </ul>
   </li>
 </ul>
 
-<h2 id="1-两层楼共用网格后还要画几次">1. 两层楼共用网格后还要画几次</h2>
+<h2 id="1-两层楼的绘制单元">1. 两层楼的绘制单元</h2>
 
-<p>假设楼下和楼上都在一个水平区块里，楼下位于第 0 段，楼上位于第 1 段。为了把每次变化算清楚，让两层楼恰好沿 16 格高的 Section 边界分开。引擎只认识区块和段，现实中的楼层可以跨段。</p>
+<style>
+.post-container :is(p,li,td) code { white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 767px) {
+  .post-container .table-responsive > .table > :is(thead,tbody) > tr > :is(th,td) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: 14px;
+    padding: 6px;
+    min-width: 4em;
+  }
+}
+</style>
 
-<p>前五节依据 2026 年 12 月 16 日核对的 <code class="language-plaintext highlighter-rouge">MiniBlock</code> 和 <code class="language-plaintext highlighter-rouge">SandboxGame</code> 客户端实现。第六节单独对照 <code class="language-plaintext highlighter-rouge">MiniBlock2</code> 的剔除策略。两条路径的调度器和材质实现各自独立。</p>
+<h3 id="11-面缓冲与绘制命令">1.1 面、缓冲与绘制命令</h3>
 
-<h3 id="11-去掉两张内面能省几次提交">1.1 去掉两张内面能省几次提交</h3>
+<p>把一栋楼放在同一个水平区块里。沿 Y 每 16 格切一个段（Section），让楼下恰好在第 0 段，楼上在第 1 段。引擎只识别段和区块，真实楼层可以跨段。先让两段各贡献一块相互接触的实心砖。</p>
 
-<p>先把楼上、楼下各简化成一个不透明实心立方体。上下紧贴，其余方向都是空气。</p>
+<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>              去掉接触面             继续拼接共面矩形
+┌──────┐      ┌──────┐                ┌──────┐
+│ 楼上 │      │ 楼上 │                │      │
+└──────┘  →   ├╌╌╌╌╌╌┤ 分段仍保留  →  │ 整体 │
+┌──────┐      │ 楼下 │                │      │
+│ 楼下 │      └──────┘                └──────┘
+└──────┘
+12 个面        10 个面                  6 个矩形
+</code></pre></div></div>
+
+<p>第一步省掉夹在两块砖之间的两个面。第二步还要求纹理平铺、法线、顶点光和遮蔽等属性允许跨接缝插值。如果一个大矩形横跨两层，跳过楼上的索引已经无法只裁掉它的上半截。保留独立剔除时，可以在段内拼接，到段边界就停。</p>
+
+<p>先固定一个主视图、一个不透明 Pass、每层一个范围，且后端不再合并。上下都可见时两次绘制，楼上离开视锥后一次。阴影视图如果仍能看见楼上，投影还会产生自己的提交。这三个计数回答的是不同的问题。</p>
 
 <table>
   <thead>
     <tr>
-      <th>做法</th>
-      <th style="text-align: right">发出的四边形</th>
-      <th>两个物体共享材质时，能直接推算提交次数吗</th>
+      <th>观察量</th>
+      <th>两个相邻实心块</th>
+      <th>只选两个正面做缓冲实验</th>
     </tr>
   </thead>
   <tbody>
     <tr>
-      <td>每个立方体画六面</td>
-      <td style="text-align: right">12</td>
-      <td>还要知道几何怎么分组</td>
+      <td>输出几何</td>
+      <td>去掉接触面后 10 个四边形</td>
+      <td>2 个四边形，4 个三角形</td>
     </tr>
     <tr>
-      <td>去掉接触的两个面</td>
-      <td style="text-align: right">10</td>
-      <td>仍要看是否保留独立绘制范围</td>
+      <td>存储</td>
+      <td>材质兼容且容量足够时可共用</td>
+      <td>一份顶点缓冲和一份索引缓冲</td>
     </tr>
     <tr>
-      <td>再拼接共面矩形</td>
-      <td style="text-align: right">6</td>
-      <td>取决于纹理、顶点属性和剔除边界是否允许拼接</td>
+      <td>主视图命令</td>
+      <td>取决于可见范围和绘制状态</td>
+      <td>两层都可见时 2 条，只显示一层时 1 条</td>
     </tr>
   </tbody>
 </table>
 
-<p>最后一行是几何推演。长方体外表面确实只需要六个矩形，但一旦把跨楼层的侧面拼成一个矩形，就不能仅靠跳过楼上的索引范围裁掉它的上半截。为保留按层剔除的能力，接受更多几何有时很合理。</p>
+<h3 id="12-从脏段到可见图元">1.2 从脏段到可见图元</h3>
 
-<p>现在给出可算的绘制条件。一个主视图、一个不透明 Pass、每层各有一个独立范围、两个范围都可见，且后端没有再合并。此时可以观察到两次绘制。楼上被剔除后，只剩一次。若阴影视图还看得到楼上，阴影仍有自己的提交。<strong>面数、缓冲对象数和每个 Pass 的绘制次数需要分别统计。</strong></p>
+<p>这条管线把<strong>重建的单位</strong>和<strong>绘制的单位</strong>分开。区块列把不同高度的构建工作放到一起，绘制范围把各段的几何重新分开。下面所有箭头都按数据交付顺序排列。</p>
 
-<h3 id="12-从按列编译到按层绘制">1.2 从按列编译到按层绘制</h3>
-
-<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>主线程    一格改变 → 找到受影响的段 → 按 Chunk 坐标聚合请求
-                            ↓ 选出这一列参加构建的高度层
-后台任务  逐层取共享数据 → 按材质选子网格 → 追加顶点和索引
-                            ↓ 每层结束登记新增范围和包围盒
-上传队列  交回 RenderSection 和场景编号
-                            ↓ 更新缓冲，按地形组和段索引建立图元
-各个视图  计算可见性 → 提交各自看得见的范围
+<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>┌─ 主线程 ────────────────────────────────────────────┐
+│ 方块或挂件变化 → 标记相邻段 → 按世界和区块列合并请求 │
+│ 选出需要处理的高度段，取得邻区与挂件的只读快照       │
+└─────────────────────────┬───────────────────────────┘
+                          ↓
+┌─ 工作线程 · 每列一次构建 ───────────────────────────┐
+│ 切换到当前段 → 选材质组 → 找到有容量的缓冲           │
+│ 写顶点和索引 → 记录本段范围与包围盒 → 释放本段输入   │
+└─────────────────────────┬───────────────────────────┘
+                          ↓ 普通网格、远景网格、目标场景
+┌─ 上传与绘制 ────────────────────────────────────────┐
+│ 已过期 → 丢弃        当前为空 → 清旧图元             │
+│ 当前有数据 → 上传共享缓冲 → 按段建图元 → 逐视图剔除 │
+└─────────────────────────────────────────────────────┘
 </code></pre></div></div>
 
-<p><code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/MiniCraftRenderer.cpp:387 AddToCompileMeshQueue</code> 在视图段上标记工作，将区块坐标和世界放入待编译集合。<code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/MiniCraftRenderer.cpp:825 ProcessChunkToCompiled</code> 取出这个坐标，从列的入口调用 <code class="language-plaintext highlighter-rouge">BeginCompileChunk</code>。同一列接连改了两层，已经可以在这里共用一次处理机会。</p>
+<p>视图段保存“这里要重建”的标记。列级渲染对象持有近景与远景两套网格。子网格把材质相容的几何归在一起，组内可以有多份缓冲。每个范围至少要能定位到段、材质组、缓冲、索引起点、数量和包围盒。材质有动态参数时还要知道参数属于哪次绘制。</p>
 
-<p>后台的 <code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/ViewSection.cpp:87 AsyncCompileChunkCallback</code> 遍历各层，把同一组普通和远景网格交给不同高度的构建上下文。每层完成后登记范围、释放该层共享数据，整列完成后才进入上传队列。</p>
+<p>调度时为列级对象增加引用，工作线程逐层使用共享输入，整列完成后连同目标场景排入上传队列。消费结束或取消要释放队列持有的引用。引用保证对象还活着，场景和版本检查保证手里的工作仍然适用。</p>
+
+<h2 id="2-材质分组与索引容量">2. 材质分组与索引容量</h2>
+
+<h3 id="21-分组键与透明顺序">2.1 分组键与透明顺序</h3>
+
+<p>把楼上和楼下都设成砖纹，再关掉楼上的投影。如果两层被塞进同一条没有额外标记的阴影命令，就只能一起投影或一起消失。<strong>合并前先明确哪些状态会影响这次绘制。</strong></p>
 
 <table>
   <thead>
     <tr>
-      <th>对象</th>
-      <th>持有的内容</th>
-      <th>何时交接或清理</th>
+      <th>路径</th>
+      <th>分组时比较</th>
+      <th>容易漏掉的条件</th>
     </tr>
   </thead>
   <tbody>
     <tr>
-      <td><code class="language-plaintext highlighter-rouge">ViewSection</code></td>
-      <td>视图中的高度层、编译标记</td>
-      <td>安排任务时取得区块与段的共享数据</td>
+      <td>可打包材质</td>
+      <td>材质编号、投影开关、是否用自定义参数</td>
+      <td>图集允许共享采样资源，投影开关仍须一致</td>
     </tr>
     <tr>
-      <td><code class="language-plaintext highlighter-rouge">RenderSection</code></td>
-      <td>这一列的普通和远景渲染器</td>
-      <td>调度时增加引用，上传队列消费后释放对应引用</td>
+      <td>不可打包材质</td>
+      <td>材质对象、材质编号、参数模式</td>
+      <td>两个材质对象引用同一张图也会拆开</td>
     </tr>
     <tr>
-      <td><code class="language-plaintext highlighter-rouge">SectionMesh → SectionSubMesh</code></td>
-      <td>网格集合与材质分组</td>
-      <td>生成几何时查找兼容分组</td>
-    </tr>
-    <tr>
-      <td><code class="language-plaintext highlighter-rouge">MeshInfo</code></td>
-      <td>一份顶点集合与索引集合</td>
-      <td>追加几何，容量不足时另找一份</td>
-    </tr>
-    <tr>
-      <td>绘制范围</td>
-      <td>段号、子网格号、缓冲编号、起点、数量、包围盒</td>
-      <td>上传时拆成各层图元，下一轮按新结果替换</td>
+      <td>带动画或自定义属性</td>
+      <td>在上面条件上再比较动画组</td>
+      <td>组相同仍可能需要多条参数记录</td>
     </tr>
   </tbody>
 </table>
 
-<p>最后看 <code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/MiniCraftRenderer.cpp:856 EndCompileRenderSections</code>。它从队列里取出对象，确定目标场景，调用 <code class="language-plaintext highlighter-rouge">EndCompileMesh</code> 后才释放引用。后台耗时短而编辑到可见仍然很慢时，可以分别记录任务完成、上传出队和首帧显示的时间。</p>
+<p>实验统一采用一个顶点布局。<code class="language-plaintext highlighter-rouge">pipeline</code> 包含着色器变体、深度、混合和裁剪状态，<code class="language-plaintext highlighter-rouge">resource</code> 是已绑定的图集或纹理数组，<code class="language-plaintext highlighter-rouge">object</code> 是独立材质对象编号。实际使用多种布局时，还要把布局和拓扑加入比较。<code class="language-plaintext highlighter-rouge">smallCull</code> 第 6 章再处理，它表达能否按屏幕尺寸剔除。</p>
 
-<h2 id="2-楼上的第一个索引为什么是四">2. 楼上的第一个索引为什么是四</h2>
-
-<p>只取两块墙朝向相机的外侧面。每层贡献一个四边形，四个顶点、两个三角形，共六项索引。两层都能使用同一个 <code class="language-plaintext highlighter-rouge">MeshInfo</code>，初始缓冲为空。</p>
-
-<h3 id="21-两个四边形怎样写进同一份缓冲">2.1 两个四边形怎样写进同一份缓冲</h3>
-
-<p>两个四边形在各自的模型空间里都使用 <code class="language-plaintext highlighter-rouge">0, 1, 2, 0, 2, 3</code>。如果原样拼接两组索引，第二组六项还会引用楼下的四个顶点。楼上写进来的四个顶点就永远不会被访问。</p>
-
-<p><code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/SectionMesh.cpp:343 AddTriangleListInternal</code> 在写入前记下原有顶点数和索引数。下面的伪代码中，<code class="language-plaintext highlighter-rouge">V</code> 和 <code class="language-plaintext highlighter-rouge">I</code> 都以元素为单位。</p>
-
-<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>V = 追加前的顶点数
-I = 追加前的索引数
-把本次顶点写到顶点缓冲的 V 处
-对输入索引数组的每个位置 j
-    索引缓冲[I + j] = V + 输入索引[j]
+<div class="language-cpp highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="cp">#include</span> <span class="cpf">&lt;algorithm&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;array&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;cmath&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;cstdint&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;iostream&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;limits&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;map&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;memory&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;mutex&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;set&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;stdexcept&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;tuple&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;utility&gt;</span><span class="cp">
+#include</span> <span class="cpf">&lt;vector&gt;</span><span class="cp">
+</span>
+<span class="k">using</span> <span class="n">Index</span> <span class="o">=</span> <span class="n">std</span><span class="o">::</span><span class="kt">uint16_t</span><span class="p">;</span>
+<span class="k">using</span> <span class="n">Size</span> <span class="o">=</span> <span class="n">std</span><span class="o">::</span><span class="kt">size_t</span><span class="p">;</span>
+<span class="k">using</span> <span class="n">Version</span> <span class="o">=</span> <span class="n">std</span><span class="o">::</span><span class="kt">uint64_t</span><span class="p">;</span>
+<span class="kt">void</span> <span class="nf">check</span><span class="p">(</span><span class="kt">bool</span> <span class="n">ok</span><span class="p">,</span> <span class="k">const</span> <span class="kt">char</span><span class="o">*</span> <span class="n">name</span><span class="p">)</span> <span class="p">{</span>
+    <span class="k">if</span> <span class="p">(</span><span class="o">!</span><span class="n">ok</span><span class="p">)</span> <span class="k">throw</span> <span class="n">std</span><span class="o">::</span><span class="n">runtime_error</span><span class="p">(</span><span class="n">name</span><span class="p">);</span>
+<span class="p">}</span>
+<span class="k">struct</span> <span class="nc">Material</span> <span class="p">{</span>
+    <span class="kt">int</span> <span class="n">pipeline</span> <span class="o">=</span> <span class="mi">1</span><span class="p">,</span> <span class="n">resource</span> <span class="o">=</span> <span class="mi">1</span><span class="p">,</span> <span class="n">object</span> <span class="o">=</span> <span class="mi">1</span><span class="p">;</span>
+    <span class="kt">bool</span> <span class="n">packed</span> <span class="o">=</span> <span class="nb">true</span><span class="p">,</span> <span class="n">shadow</span> <span class="o">=</span> <span class="nb">true</span><span class="p">,</span> <span class="n">custom</span> <span class="o">=</span> <span class="nb">false</span><span class="p">;</span>
+    <span class="kt">int</span> <span class="n">animation</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+    <span class="kt">bool</span> <span class="n">smallCull</span> <span class="o">=</span> <span class="nb">true</span><span class="p">;</span>
+    <span class="k">auto</span> <span class="n">key</span><span class="p">()</span> <span class="k">const</span> <span class="p">{</span>
+        <span class="k">return</span> <span class="n">std</span><span class="o">::</span><span class="n">make_tuple</span><span class="p">(</span><span class="n">pipeline</span><span class="p">,</span> <span class="n">resource</span><span class="p">,</span> <span class="n">packed</span><span class="p">,</span> <span class="n">packed</span> <span class="o">?</span> <span class="mi">0</span> <span class="o">:</span> <span class="n">object</span><span class="p">,</span>
+                               <span class="n">shadow</span><span class="p">,</span> <span class="n">custom</span><span class="p">,</span> <span class="n">custom</span> <span class="o">?</span> <span class="n">animation</span> <span class="o">:</span> <span class="mi">0</span><span class="p">);</span>
+    <span class="p">}</span>
+<span class="p">};</span>
+<span class="k">using</span> <span class="n">Key</span> <span class="o">=</span> <span class="k">decltype</span><span class="p">(</span><span class="n">Material</span><span class="p">{}.</span><span class="n">key</span><span class="p">());</span>
+<span class="k">struct</span> <span class="nc">Vec</span> <span class="p">{</span> <span class="kt">float</span> <span class="n">x</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">z</span><span class="p">;</span> <span class="p">};</span>
+<span class="k">struct</span> <span class="nc">Vertex</span> <span class="p">{</span> <span class="n">Vec</span> <span class="n">p</span><span class="p">,</span> <span class="n">n</span><span class="p">;</span> <span class="kt">float</span> <span class="n">u</span><span class="p">,</span> <span class="n">v</span><span class="p">;</span> <span class="p">};</span>
+<span class="k">static_assert</span><span class="p">(</span><span class="k">sizeof</span><span class="p">(</span><span class="n">Index</span><span class="p">)</span> <span class="o">==</span> <span class="mi">2</span> <span class="o">&amp;&amp;</span> <span class="k">sizeof</span><span class="p">(</span><span class="n">Vertex</span><span class="p">)</span> <span class="o">==</span> <span class="mi">32</span><span class="p">);</span>
+<span class="k">struct</span> <span class="nc">Geometry</span> <span class="p">{</span>
+    <span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">Vertex</span><span class="o">&gt;</span> <span class="n">vertices</span><span class="p">;</span>
+    <span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">Index</span><span class="o">&gt;</span> <span class="n">indices</span><span class="p">;</span>
+<span class="p">};</span>
 </code></pre></div></div>
 
-<p>楼下写入前 <code class="language-plaintext highlighter-rouge">V = 0</code>。轮到楼上，<code class="language-plaintext highlighter-rouge">V = 4</code>、<code class="language-plaintext highlighter-rouge">I = 6</code>，第一个三角形变成 <code class="language-plaintext highlighter-rouge">4, 5, 6</code>，第二个变成 <code class="language-plaintext highlighter-rouge">4, 6, 7</code>。</p>
+<p>相同纹理也可能要求分开排序。设黑底上有纯红、纯蓝两片玻璃，Alpha 都是 0.5。源 Alpha 混合为 <code class="language-plaintext highlighter-rouge">C新 = 0.5 × C源 + 0.5 × C旧</code>。先红后蓝得到红蓝分量 <code class="language-plaintext highlighter-rouge">(0.25, 0.5)</code>，反过来是 <code class="language-plaintext highlighter-rouge">(0.5, 0.25)</code>。一旦把整栋楼的玻璃拼成不能调序的范围，相机绕到另一侧时无法交换远近。下文的构建器只收不透明和通过阈值裁剪的几何。普通半透明物体要保留可排序范围，另走透明队列。</p>
+
+<h3 id="22-缓冲选择与容量上限">2.2 缓冲选择与容量上限</h3>
+
+<p>材质相容后才查容量。16 位无符号索引能表示 0～65,535。本文采用的构建策略额外要求<strong>追加后的顶点数严格小于 65,536</strong>。已有 65,531 个顶点时还能放一个四边形，已有 65,532 个时就要另找缓冲。这个限制属于分配策略。索引项数可以远超过 65,535，每个索引指向的顶点仍须有效。</p>
+
+<p>先定义绘制范围和缓冲。<code class="language-plaintext highlighter-rouge">Page</code> 是一对顶点、索引数组。范围直接保存在对应的 <code class="language-plaintext highlighter-rouge">Page</code> 里，避免用全局计数减出另一材质的起点。<code class="language-plaintext highlighter-rouge">first</code> 和 <code class="language-plaintext highlighter-rouge">count</code> 都以索引元素为单位。</p>
+
+<div class="language-cpp highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="k">constexpr</span> <span class="n">Size</span> <span class="n">Limit</span> <span class="o">=</span> <span class="n">Size</span><span class="p">{</span><span class="mi">1</span><span class="p">}</span> <span class="o">&lt;&lt;</span> <span class="mi">16</span><span class="p">;</span>
+<span class="kt">bool</span> <span class="nf">fits</span><span class="p">(</span><span class="n">Size</span> <span class="n">used</span><span class="p">,</span> <span class="n">Size</span> <span class="n">added</span><span class="p">)</span> <span class="p">{</span>
+    <span class="k">return</span> <span class="n">used</span> <span class="o">&lt;</span> <span class="n">Limit</span> <span class="o">&amp;&amp;</span> <span class="n">added</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="o">&amp;&amp;</span> <span class="n">added</span> <span class="o">&lt;</span> <span class="n">Limit</span> <span class="o">-</span> <span class="n">used</span><span class="p">;</span>
+<span class="p">}</span>
+<span class="k">struct</span> <span class="nc">Box</span> <span class="p">{</span>
+    <span class="n">Vec</span> <span class="n">lo</span><span class="p">{},</span> <span class="n">hi</span><span class="p">{};</span>
+    <span class="kt">bool</span> <span class="n">empty</span> <span class="o">=</span> <span class="nb">true</span><span class="p">;</span>
+    <span class="kt">void</span> <span class="nf">add</span><span class="p">(</span><span class="n">Vec</span> <span class="n">p</span><span class="p">)</span> <span class="p">{</span>
+        <span class="k">if</span> <span class="p">(</span><span class="n">empty</span><span class="p">)</span> <span class="p">{</span> <span class="n">lo</span> <span class="o">=</span> <span class="n">hi</span> <span class="o">=</span> <span class="n">p</span><span class="p">;</span> <span class="n">empty</span> <span class="o">=</span> <span class="nb">false</span><span class="p">;</span> <span class="k">return</span><span class="p">;</span> <span class="p">}</span>
+        <span class="n">lo</span> <span class="o">=</span> <span class="p">{</span><span class="n">std</span><span class="o">::</span><span class="n">min</span><span class="p">(</span><span class="n">lo</span><span class="p">.</span><span class="n">x</span><span class="p">,</span> <span class="n">p</span><span class="p">.</span><span class="n">x</span><span class="p">),</span> <span class="n">std</span><span class="o">::</span><span class="n">min</span><span class="p">(</span><span class="n">lo</span><span class="p">.</span><span class="n">y</span><span class="p">,</span> <span class="n">p</span><span class="p">.</span><span class="n">y</span><span class="p">),</span> <span class="n">std</span><span class="o">::</span><span class="n">min</span><span class="p">(</span><span class="n">lo</span><span class="p">.</span><span class="n">z</span><span class="p">,</span> <span class="n">p</span><span class="p">.</span><span class="n">z</span><span class="p">)};</span>
+        <span class="n">hi</span> <span class="o">=</span> <span class="p">{</span><span class="n">std</span><span class="o">::</span><span class="n">max</span><span class="p">(</span><span class="n">hi</span><span class="p">.</span><span class="n">x</span><span class="p">,</span> <span class="n">p</span><span class="p">.</span><span class="n">x</span><span class="p">),</span> <span class="n">std</span><span class="o">::</span><span class="n">max</span><span class="p">(</span><span class="n">hi</span><span class="p">.</span><span class="n">y</span><span class="p">,</span> <span class="n">p</span><span class="p">.</span><span class="n">y</span><span class="p">),</span> <span class="n">std</span><span class="o">::</span><span class="n">max</span><span class="p">(</span><span class="n">hi</span><span class="p">.</span><span class="n">z</span><span class="p">,</span> <span class="n">p</span><span class="p">.</span><span class="n">z</span><span class="p">)};</span>
+    <span class="p">}</span>
+    <span class="kt">bool</span> <span class="n">contains</span><span class="p">(</span><span class="n">Vec</span> <span class="n">p</span><span class="p">)</span> <span class="k">const</span> <span class="p">{</span>
+        <span class="k">return</span> <span class="o">!</span><span class="n">empty</span> <span class="o">&amp;&amp;</span> <span class="n">lo</span><span class="p">.</span><span class="n">x</span> <span class="o">&lt;=</span> <span class="n">p</span><span class="p">.</span><span class="n">x</span> <span class="o">&amp;&amp;</span> <span class="n">p</span><span class="p">.</span><span class="n">x</span> <span class="o">&lt;=</span> <span class="n">hi</span><span class="p">.</span><span class="n">x</span> <span class="o">&amp;&amp;</span>
+               <span class="n">lo</span><span class="p">.</span><span class="n">y</span> <span class="o">&lt;=</span> <span class="n">p</span><span class="p">.</span><span class="n">y</span> <span class="o">&amp;&amp;</span> <span class="n">p</span><span class="p">.</span><span class="n">y</span> <span class="o">&lt;=</span> <span class="n">hi</span><span class="p">.</span><span class="n">y</span> <span class="o">&amp;&amp;</span> <span class="n">lo</span><span class="p">.</span><span class="n">z</span> <span class="o">&lt;=</span> <span class="n">p</span><span class="p">.</span><span class="n">z</span> <span class="o">&amp;&amp;</span> <span class="n">p</span><span class="p">.</span><span class="n">z</span> <span class="o">&lt;=</span> <span class="n">hi</span><span class="p">.</span><span class="n">z</span><span class="p">;</span>
+    <span class="p">}</span>
+<span class="p">};</span>
+<span class="k">struct</span> <span class="nc">Range</span> <span class="p">{</span>
+    <span class="kt">int</span> <span class="n">section</span><span class="p">,</span> <span class="n">phase</span><span class="p">;</span>
+    <span class="n">Size</span> <span class="n">vertexBegin</span><span class="p">,</span> <span class="n">vertexCount</span><span class="p">,</span> <span class="n">first</span><span class="p">,</span> <span class="n">count</span><span class="p">;</span>
+    <span class="n">Box</span> <span class="n">bounds</span><span class="p">;</span>
+<span class="p">};</span>
+<span class="k">struct</span> <span class="nc">Page</span> <span class="p">{</span>
+    <span class="n">Geometry</span> <span class="n">data</span><span class="p">;</span>
+    <span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">Range</span><span class="o">&gt;</span> <span class="n">ranges</span><span class="p">;</span>
+<span class="p">};</span>
+<span class="k">struct</span> <span class="nc">Group</span> <span class="p">{</span>
+    <span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">Page</span><span class="o">&gt;</span> <span class="n">pages</span><span class="p">;</span>
+    <span class="kt">bool</span> <span class="n">smallCull</span> <span class="o">=</span> <span class="nb">true</span><span class="p">;</span>
+    <span class="n">Page</span><span class="o">&amp;</span> <span class="n">select</span><span class="p">(</span><span class="n">Size</span> <span class="n">n</span><span class="p">)</span> <span class="p">{</span>
+        <span class="n">check</span><span class="p">(</span><span class="n">fits</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">n</span><span class="p">),</span> <span class="s">"split geometry before append"</span><span class="p">);</span>
+        <span class="k">for</span> <span class="p">(</span><span class="k">auto</span><span class="o">&amp;</span> <span class="n">page</span> <span class="o">:</span> <span class="n">pages</span><span class="p">)</span>
+            <span class="k">if</span> <span class="p">(</span><span class="n">fits</span><span class="p">(</span><span class="n">page</span><span class="p">.</span><span class="n">data</span><span class="p">.</span><span class="n">vertices</span><span class="p">.</span><span class="n">size</span><span class="p">(),</span> <span class="n">n</span><span class="p">))</span> <span class="k">return</span> <span class="n">page</span><span class="p">;</span>
+        <span class="k">return</span> <span class="n">pages</span><span class="p">.</span><span class="n">emplace_back</span><span class="p">();</span>
+    <span class="p">}</span>
+<span class="p">};</span>
+<span class="k">using</span> <span class="n">Mesh</span> <span class="o">=</span> <span class="n">std</span><span class="o">::</span><span class="n">map</span><span class="o">&lt;</span><span class="n">Key</span><span class="p">,</span> <span class="n">Group</span><span class="o">&gt;</span><span class="p">;</span>
+</code></pre></div></div>
+
+<p>用 <code class="language-plaintext highlighter-rouge">added &lt; Limit - used</code> 避免先相加出现整数回绕。新输入自身已经超限时，换一份空缓冲也无济于事。上游要按三角形切分并重映射局部索引，或为这一类资产选择 32 位索引。后者把同样六个索引的存储量从 12 字节提高到 24 字节。</p>
+
+<h2 id="3-索引拼接与分层剔除">3. 索引拼接与分层剔除</h2>
+
+<h3 id="31-顶点基址与索引起点">3.1 顶点基址与索引起点</h3>
+
+<p>现在只选楼下和楼上朝正 Z 的两个面。每个面在自己的局部数组中都使用 <code class="language-plaintext highlighter-rouge">0, 1, 2, 0, 2, 3</code>。楼下写入空缓冲，楼上开始写时已有 4 个顶点和 6 个索引。把局部索引加上顶点数 4，结果写入索引数组下标 6 开始的位置。</p>
 
 <figure style="max-width:560px;margin:1.5em auto">
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 246" width="100%" role="img" aria-label="共享顶点缓冲中的 0 到 3 属于楼下，4 到 7 属于楼上。共享索引缓冲的前六项引用楼下，后六项从字节偏移 12 开始引用楼上。">
@@ -201,311 +313,477 @@ I = 追加前的索引数
 </svg>
 </figure>
 
-<p>普通材质按累计数量的差值找回各层贡献。<code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/SectionMeshRenderer.cpp:198 OnBuildSectionMeshFinish</code> 以子网格和缓冲为单位保存上一次层结束时的计数。两层之间就算有别的材质插入，也应当从当前这份缓冲自己的上次计数开始算。</p>
-
-<table>
-  <thead>
-    <tr>
-      <th>层</th>
-      <th>顶点起点与新增数</th>
-      <th>索引起点与新增数</th>
-      <th style="text-align: right">16 位索引的起始字节</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td>楼下</td>
-      <td>0，新增 4</td>
-      <td>0，新增 6</td>
-      <td style="text-align: right">0</td>
-    </tr>
-    <tr>
-      <td>楼上</td>
-      <td>4，新增 8 − 4 = 4</td>
-      <td>6，新增 12 − 6 = 6</td>
-      <td style="text-align: right">6 × 2 = 12</td>
-    </tr>
-  </tbody>
-</table>
-
-<h3 id="22-顶点基址索引偏移与包围盒怎样配合">2.2 顶点基址、索引偏移与包围盒怎样配合</h3>
-
-<p>只画楼上时，抓帧可以核对三个数。顶点基址为 0，索引起始字节为 12，索引数为 6。<code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/SectionSubMeshRenderObject.cpp:103 InnerAddDrawMeshPrimitives</code> 以 <code class="language-plaintext highlighter-rouge">indexOffset × sizeof(UInt16)</code> 建立索引范围，顶点偏移传入零。</p>
-
-<p>从第 12 字节读到的索引已经是 4，所以第一个顶点地址是 <code class="language-plaintext highlighter-rouge">顶点缓冲起点 + 4 × 顶点步长</code>。若又把顶点起点移到 4，就会读取顶点 8。这份网格只有 0 到 7，第一次取数便越界。若把索引起点 6 误当字节数，则会从下标 3 开始读，楼下的第二个三角形也会被带进来。</p>
-
-<p>还得回答另一个问题，渲染器为什么知道楼上已经出了视野？每层开始前，<code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/SectionMesh.cpp:842 SetAutoCalculate</code> 重置包围盒统计，之前追加的顶点和索引仍在。每层结束时，把这一层的包围盒存入绘制范围。假设楼下高度在 0 到 4，楼上在 16 到 20。若楼上的包围盒误用了累计高度 0 到 20，镜头只看地面时也很难剔除楼上。</p>
-
-<p>最终 <code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/SectionMeshRenderer.cpp:436 UploadMeshByChunk</code> 上传共享数据，再用地形组和段索引取得渲染对象，逐个添加图元。抓帧时既能看到两层绑定同一份缓冲，也能看到不同的索引区间。两个观察结果完全相容。</p>
-
-<h2 id="3-同一张纹理为何仍要拆批">3. 同一张纹理为何仍要拆批</h2>
-
-<p>把两面墙的纹理都设成砖纹，再把楼上一层的投影关掉。纹理、顶点格式、网格形状都没变，但抓帧里出现了两个子网格。要解释这一步，先看渲染器怎样查找已有子网格，再看它怎样选择实际写入的缓冲。</p>
-
-<h3 id="31-材质匹配顶点容量和透明顺序">3.1 材质匹配、顶点容量和透明顺序</h3>
-
-<p><code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/SectionMesh.cpp:719 GetOrCreateSubMesh</code> 先根据材质编号选择是否走纹理打包路径。可以进入同一图集或纹理数组的图片有机会共享采样资源，像素怎样着色、是否投射阴影仍受材质状态约束。</p>
-
-<table>
-  <thead>
-    <tr>
-      <th>查找路径</th>
-      <th>已有子网格要匹配的条件</th>
-      <th>两层墙的反例</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td>允许打包的普通材质</td>
-      <td>材质编号、投影开关一致，未使用自定义属性</td>
-      <td>楼上关闭投影，不能复用楼下的组</td>
-    </tr>
-    <tr>
-      <td>不可打包的普通材质</td>
-      <td>材质对象和编号一致，未使用自定义属性</td>
-      <td>使用相同图片的两个独立材质对象仍会拆开</td>
-    </tr>
-    <tr>
-      <td>自定义属性</td>
-      <td>在相应路径上再检查属性模式和动画组</td>
-      <td>动画组不同，需要另一组参数</td>
-    </tr>
-  </tbody>
-</table>
-
-<p>具体比较可对照 <code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/SectionMesh.cpp:149 SameAsPackedTexture</code> 和 <code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/SectionMesh.cpp:164 SameAsUnPackedTexture</code> 的重载。</p>
-
-<p>匹配到同一子网格以后，<code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/SectionMesh.cpp:314 FindOrAddMeshInfo</code> 还要求 <code class="language-plaintext highlighter-rouge">已有顶点数 + 新增顶点数 &lt; 65,536</code>。已有 65,531 个顶点，追加四个得到 65,535，可以复用。已有 65,532 个，追加四个正好等于 65,536，就去找下一份缓冲，没有合适的才新建。这个严格小于号是当前实现的容量检查。16 位无符号索引本身仍能表示 0 到 65,535。</p>
-
-<p>还有一种拆分来自顺序。让两片半透明玻璃分别为纯红和纯蓝，背景是黑色，两片的 Alpha 都是 0.5。用普通源 Alpha 混合，先红后蓝得到红蓝分量 <code class="language-plaintext highlighter-rouge">(0.25, 0.5)</code>，交换次序得到 <code class="language-plaintext highlighter-rouge">(0.5, 0.25)</code>。这是混合公式的算例。若合并后只能给整栋楼排序，镜头转到另一面时就难以调换两片玻璃的顺序。</p>
-
-<h3 id="32-动态参数如何跟随各自的绘制范围">3.2 动态参数如何跟随各自的绘制范围</h3>
-
-<p>给两个窗台各加一株会摆动的草。假设两株草材质和动画组都兼容，但要保留不同的着色参数。只知道每层新增了六个索引，还找不到对应的参数表。</p>
-
-<p><code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/SectionMesh.cpp:393 AddCustomRangeTriangleListInternal</code> 在追加几何的同时，新建一条包含起点、数量和参数表的绘制记录。每层结束时从上次记下的记录数开始，取出本层新增的记录。假设楼下的草分两段绘制，楼上的草只用一段，分界点就会这样移动。</p>
-
-<table>
-  <thead>
-    <tr>
-      <th>层</th>
-      <th style="text-align: right">完成前已有记录数</th>
-      <th style="text-align: right">完成后记录数</th>
-      <th>本层取得的记录编号</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td>楼下</td>
-      <td style="text-align: right">0</td>
-      <td style="text-align: right">2</td>
-      <td>0、1</td>
-    </tr>
-    <tr>
-      <td>楼上</td>
-      <td style="text-align: right">2</td>
-      <td style="text-align: right">3</td>
-      <td>2</td>
-    </tr>
-  </tbody>
-</table>
-
-<p><code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/SectionMeshRenderer.cpp:224 m_LastCustomRangeIndex</code> 保存这个分界点。上传时 <code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/SectionSubMeshRenderObject.cpp:69 AddDrawMeshPrimitives</code> 根据记录编号取回参数，消费到最后一条后清理临时范围数据。</p>
-
-<p>若楼上误从零开始，会把楼下两条记录再次装进楼上的图元。复验时给两个窗台设置明显不同的动画相位，先只显示楼下，再只显示楼上。范围正确而相位串用，就沿记录编号、参数表和清理时机继续查。</p>
-
-<h2 id="4-静态木牌和长灯怎样并入地形">4. 静态木牌和长灯怎样并入地形</h2>
-
-<p>这次让楼下的墙挂着固定木牌 A，楼上装一盏固定长灯 B，灯旁还有随骨骼摆动的装饰 C。目标是让静止部件随地形生成，仍需运动的部件保持独立。这里讨论 <code class="language-plaintext highlighter-rouge">BlockModBase.h:15 STATIC_GEOM_BATCH</code> 打开的客户端路径，专用服务器构建会跳过静态部件的渲染资格判定。</p>
-
-<h3 id="41-挂点与模型条件怎样决定对象归属">4.1 挂点与模型条件怎样决定对象归属</h3>
-
-<p>主机的 <code class="language-plaintext highlighter-rouge">container_mod.cpp:984 AddModelPart</code> 先更新部件组件，成功后标记区块，再把部件操作传给客机。客机在 <code class="language-plaintext highlighter-rouge">container_mod.cpp:1114 UpdateDataByHost</code> 中更新自己的组件，并在合批路径下标记本地地形。传递的是模型、挂点和变换等信息，两端各自准备几何。</p>
-
-<p>要省掉独立对象，判断必须发生在对象创建之前。<code class="language-plaintext highlighter-rouge">ContainerComponentModelPart.cpp:178 IsStaticBatchEligible</code> 先看挂点是否为空，再检查模型类别和资源编号。即使某一帧完全静止，只要挂点字符串非空，就过不了这条路径。<code class="language-plaintext highlighter-rouge">BlockModBase.cpp:3697 CanAppendStaticMeshToSection</code> 继续检查模型类型、目标精度的几何、实体需求、网格数量和默认材质。</p>
-
-<table>
-  <thead>
-    <tr>
-      <th>部件</th>
-      <th>假设条件</th>
-      <th>由谁持有与更新</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td>木牌 A</td>
-      <td>无挂点，方块模型有效，无实体需求</td>
-      <td>部件组件保存描述，地形任务写出几何</td>
-    </tr>
-    <tr>
-      <td>长灯 B</td>
-      <td>同样符合静态条件，还带有两个子模型</td>
-      <td>快照记录显隐掩码，生成时再选子模型</td>
-    </tr>
-    <tr>
-      <td>摆动装饰 C</td>
-      <td>需要绑定骨骼挂点</td>
-      <td>独立加载并随挂点更新</td>
-    </tr>
-  </tbody>
-</table>
-
-<p>满足条件时，<code class="language-plaintext highlighter-rouge">ContainerComponentModelPart.cpp:713 LoadPartEntity</code> 缓存材质引用并标记静态路径已加载，随后提前返回。这样就能少创建 A、B 两个独立对象。最后能省几次绘制，要回到上一节看它们落在哪些材质组和范围。</p>
-
-<p>主体和挂件分别检查。<code class="language-plaintext highlighter-rouge">BlockModBase.cpp:3201 createBlockMesh</code> 在主体不能合批时，仍会尝试追加容器里的静态件。于是，一个需要独立实体的交互装置，仍然可以把外壳上的固定木牌交给地形绘制。</p>
-
-<h3 id="42-主线程交出快照后如何变换顶点">4.2 主线程交出快照后如何变换顶点</h3>
-
-<p>主线程随时会改变挂件列表。如果后台直接持有部件 B 的指针，主线程在它被读取前删除了 B，就会留下悬空指针。地形任务通过一份描述快照取得这批数据。</p>
-
-<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>主线程  解析模型 → 缓存资格和材质 → 过滤隐藏部件 → 生成新列表
-                                  持锁交换列表
-后台                              持锁复制列表
-        释放锁后检查目标 LOD → 变换顶点和法线 → 写入地形子网格
+<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>                             楼下                    楼上
+顶点编号                  0  1  2  3              4  5  6  7
+索引数组下标            0  1  2  3  4  5       6  7  8  9 10 11
+索引中存放的值          0  1  2  0  2  3       4  5  6  4  6  7
+第一个索引的字节位置    0                      12
 </code></pre></div></div>
 
-<p><code class="language-plaintext highlighter-rouge">ContainerComponentModelPart.cpp:250 RebuildStaticBatchSnapshot</code> 跳过缺少材质、未选中静态路径或显隐掩码为零的部件。<code class="language-plaintext highlighter-rouge">ContainerComponentModelPart.cpp:285 AppendStaticPartsToSectionMesh</code> 在锁内复制列表，锁外执行几何计算。快照复制了局部位置、旋转、缩放和掩码，材质仍以引用形式保留。锁保护的是列表交接，资源还得覆盖任务使用时间。</p>
+<p>楼上的绘制命令取六项，顶点基址为零。第一项索引值已经是 4，顶点地址是 <code class="language-plaintext highlighter-rouge">顶点缓冲起点 + 4 × 32</code>。若再加一次基址 4，就会读顶点 8，立即越界。若把起点 6 当成字节，则从下标 3 开始，画到楼下的第二个三角形。另一种合法约定是保留局部索引并在绘制时加基址，两套约定只能应用一次偏移。</p>
 
-<p>设方块边长为 <code class="language-plaintext highlighter-rouge">b</code>，方块旋转为 <code class="language-plaintext highlighter-rouge">R块</code>，木牌自身旋转为 <code class="language-plaintext highlighter-rouge">R件</code>。<code class="language-plaintext highlighter-rouge">BlockModBase.cpp:3668 TransformStaticPartMeshInfo</code> 用两个不同的中心定位顶点。下式描述方块内部的坐标，最后由地形写入逻辑加上方块位置。</p>
+<h3 id="32-普通范围与动态参数">3.2 普通范围与动态参数</h3>
 
-<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>挂接原点 = (b/2, 0, b/2) + R块 × 部件局部位移
-组合旋转 = R块 × R件
-几何中心 = (b/2, b/2, b/2)
-变换后顶点 = 挂接原点 + 组合旋转 × ((原顶点 − 几何中心) 逐轴乘 缩放)
+<p>普通材质可以在每层结束时，用当前缓冲的累计数量减去这一层开始时的数量。实现时也可以在追加时直接累加。下面的 <code class="language-plaintext highlighter-rouge">append</code> 在同一份缓冲的末尾范围仍属于本段时扩展它，跨段就新建范围。即使中间插入另一种材质，两份缓冲也各算各的。</p>
+
+<div class="language-cpp highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="n">Geometry</span> <span class="nf">quad</span><span class="p">(</span><span class="kt">float</span> <span class="n">y</span><span class="p">,</span> <span class="kt">float</span> <span class="n">z</span> <span class="o">=</span> <span class="mi">0</span><span class="p">)</span> <span class="p">{</span>
+    <span class="n">Geometry</span> <span class="n">g</span><span class="p">;</span>
+    <span class="k">const</span> <span class="n">Vec</span> <span class="n">n</span><span class="p">{</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">};</span>
+    <span class="n">g</span><span class="p">.</span><span class="n">vertices</span> <span class="o">=</span> <span class="p">{</span>
+        <span class="p">{</span> <span class="p">{</span><span class="mi">0</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">z</span><span class="p">},</span> <span class="n">n</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">},</span> <span class="p">{</span> <span class="p">{</span><span class="mi">1</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">z</span><span class="p">},</span> <span class="n">n</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">0</span><span class="p">},</span>
+        <span class="p">{</span> <span class="p">{</span><span class="mi">1</span><span class="p">,</span> <span class="n">y</span> <span class="o">+</span> <span class="mi">1</span><span class="p">,</span> <span class="n">z</span><span class="p">},</span> <span class="n">n</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">1</span><span class="p">},</span> <span class="p">{</span> <span class="p">{</span><span class="mi">0</span><span class="p">,</span> <span class="n">y</span> <span class="o">+</span> <span class="mi">1</span><span class="p">,</span> <span class="n">z</span><span class="p">},</span> <span class="n">n</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">}</span>
+    <span class="p">};</span>
+    <span class="n">g</span><span class="p">.</span><span class="n">indices</span> <span class="o">=</span> <span class="p">{</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">3</span><span class="p">};</span>
+    <span class="k">return</span> <span class="n">g</span><span class="p">;</span>
+<span class="p">}</span>
+<span class="kt">void</span> <span class="nf">append</span><span class="p">(</span><span class="n">Mesh</span><span class="o">&amp;</span> <span class="n">mesh</span><span class="p">,</span> <span class="kt">int</span> <span class="n">section</span><span class="p">,</span> <span class="k">const</span> <span class="n">Material</span><span class="o">&amp;</span> <span class="n">m</span><span class="p">,</span>
+            <span class="k">const</span> <span class="n">Geometry</span><span class="o">&amp;</span> <span class="n">input</span><span class="p">,</span> <span class="kt">int</span> <span class="n">phase</span> <span class="o">=</span> <span class="mi">0</span><span class="p">)</span> <span class="p">{</span>
+    <span class="k">const</span> <span class="n">Size</span> <span class="n">n</span> <span class="o">=</span> <span class="n">input</span><span class="p">.</span><span class="n">vertices</span><span class="p">.</span><span class="n">size</span><span class="p">(),</span> <span class="n">count</span> <span class="o">=</span> <span class="n">input</span><span class="p">.</span><span class="n">indices</span><span class="p">.</span><span class="n">size</span><span class="p">();</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">fits</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">n</span><span class="p">)</span> <span class="o">&amp;&amp;</span> <span class="n">count</span> <span class="o">&amp;&amp;</span> <span class="n">count</span> <span class="o">%</span> <span class="mi">3</span> <span class="o">==</span> <span class="mi">0</span><span class="p">,</span> <span class="s">"bad triangle list"</span><span class="p">);</span>
+    <span class="k">for</span> <span class="p">(</span><span class="n">Index</span> <span class="n">i</span> <span class="o">:</span> <span class="n">input</span><span class="p">.</span><span class="n">indices</span><span class="p">)</span> <span class="n">check</span><span class="p">(</span><span class="n">i</span> <span class="o">&lt;</span> <span class="n">n</span><span class="p">,</span> <span class="s">"bad local index"</span><span class="p">);</span>
+    <span class="k">for</span> <span class="p">(</span><span class="k">const</span> <span class="n">Vertex</span><span class="o">&amp;</span> <span class="n">v</span> <span class="o">:</span> <span class="n">input</span><span class="p">.</span><span class="n">vertices</span><span class="p">)</span>
+        <span class="n">check</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">isfinite</span><span class="p">(</span><span class="n">v</span><span class="p">.</span><span class="n">p</span><span class="p">.</span><span class="n">x</span><span class="p">)</span> <span class="o">&amp;&amp;</span> <span class="n">std</span><span class="o">::</span><span class="n">isfinite</span><span class="p">(</span><span class="n">v</span><span class="p">.</span><span class="n">p</span><span class="p">.</span><span class="n">y</span><span class="p">)</span> <span class="o">&amp;&amp;</span>
+              <span class="n">std</span><span class="o">::</span><span class="n">isfinite</span><span class="p">(</span><span class="n">v</span><span class="p">.</span><span class="n">p</span><span class="p">.</span><span class="n">z</span><span class="p">),</span> <span class="s">"nonfinite position"</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">m</span><span class="p">.</span><span class="n">custom</span> <span class="o">||</span> <span class="n">phase</span> <span class="o">==</span> <span class="mi">0</span><span class="p">,</span> <span class="s">"phase requires a custom range"</span><span class="p">);</span>
+
+    <span class="n">Group</span><span class="o">&amp;</span> <span class="n">group</span> <span class="o">=</span> <span class="n">mesh</span><span class="p">[</span><span class="n">m</span><span class="p">.</span><span class="n">key</span><span class="p">()];</span>
+    <span class="n">group</span><span class="p">.</span><span class="n">smallCull</span> <span class="o">=</span> <span class="n">group</span><span class="p">.</span><span class="n">smallCull</span> <span class="o">&amp;&amp;</span> <span class="n">m</span><span class="p">.</span><span class="n">smallCull</span><span class="p">;</span>
+    <span class="n">Page</span><span class="o">&amp;</span> <span class="n">page</span> <span class="o">=</span> <span class="n">group</span><span class="p">.</span><span class="n">select</span><span class="p">(</span><span class="n">n</span><span class="p">);</span>
+    <span class="k">auto</span><span class="o">&amp;</span> <span class="n">v</span> <span class="o">=</span> <span class="n">page</span><span class="p">.</span><span class="n">data</span><span class="p">.</span><span class="n">vertices</span><span class="p">;</span>
+    <span class="k">auto</span><span class="o">&amp;</span> <span class="n">ib</span> <span class="o">=</span> <span class="n">page</span><span class="p">.</span><span class="n">data</span><span class="p">.</span><span class="n">indices</span><span class="p">;</span>
+    <span class="k">const</span> <span class="n">Size</span> <span class="n">base</span> <span class="o">=</span> <span class="n">v</span><span class="p">.</span><span class="n">size</span><span class="p">(),</span> <span class="n">first</span> <span class="o">=</span> <span class="n">ib</span><span class="p">.</span><span class="n">size</span><span class="p">();</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">count</span> <span class="o">&lt;=</span> <span class="n">ib</span><span class="p">.</span><span class="n">max_size</span><span class="p">()</span> <span class="o">-</span> <span class="n">first</span><span class="p">,</span> <span class="s">"index storage"</span><span class="p">);</span>
+    <span class="n">v</span><span class="p">.</span><span class="n">insert</span><span class="p">(</span><span class="n">v</span><span class="p">.</span><span class="n">end</span><span class="p">(),</span> <span class="n">input</span><span class="p">.</span><span class="n">vertices</span><span class="p">.</span><span class="n">begin</span><span class="p">(),</span> <span class="n">input</span><span class="p">.</span><span class="n">vertices</span><span class="p">.</span><span class="n">end</span><span class="p">());</span>
+    <span class="k">for</span> <span class="p">(</span><span class="n">Index</span> <span class="n">i</span> <span class="o">:</span> <span class="n">input</span><span class="p">.</span><span class="n">indices</span><span class="p">)</span>
+        <span class="n">ib</span><span class="p">.</span><span class="n">push_back</span><span class="p">(</span><span class="k">static_cast</span><span class="o">&lt;</span><span class="n">Index</span><span class="o">&gt;</span><span class="p">(</span><span class="n">base</span> <span class="o">+</span> <span class="n">i</span><span class="p">));</span>
+
+    <span class="k">auto</span><span class="o">&amp;</span> <span class="n">rows</span> <span class="o">=</span> <span class="n">page</span><span class="p">.</span><span class="n">ranges</span><span class="p">;</span>
+    <span class="k">if</span> <span class="p">(</span><span class="n">m</span><span class="p">.</span><span class="n">custom</span> <span class="o">||</span> <span class="n">rows</span><span class="p">.</span><span class="n">empty</span><span class="p">()</span> <span class="o">||</span> <span class="n">rows</span><span class="p">.</span><span class="n">back</span><span class="p">().</span><span class="n">section</span> <span class="o">!=</span> <span class="n">section</span><span class="p">)</span>
+        <span class="n">rows</span><span class="p">.</span><span class="n">push_back</span><span class="p">({</span><span class="n">section</span><span class="p">,</span> <span class="n">phase</span><span class="p">,</span> <span class="n">base</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="n">first</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="p">{}});</span>
+    <span class="n">Range</span><span class="o">&amp;</span> <span class="n">r</span> <span class="o">=</span> <span class="n">rows</span><span class="p">.</span><span class="n">back</span><span class="p">();</span>
+    <span class="n">r</span><span class="p">.</span><span class="n">vertexCount</span> <span class="o">+=</span> <span class="n">n</span><span class="p">;</span>
+    <span class="n">r</span><span class="p">.</span><span class="n">count</span> <span class="o">+=</span> <span class="n">count</span><span class="p">;</span>
+    <span class="k">for</span> <span class="p">(</span><span class="k">const</span> <span class="k">auto</span><span class="o">&amp;</span> <span class="n">vertex</span> <span class="o">:</span> <span class="n">input</span><span class="p">.</span><span class="n">vertices</span><span class="p">)</span> <span class="n">r</span><span class="p">.</span><span class="n">bounds</span><span class="p">.</span><span class="n">add</span><span class="p">(</span><span class="n">vertex</span><span class="p">.</span><span class="n">p</span><span class="p">);</span>
+<span class="p">}</span>
+
+<span class="kt">void</span> <span class="nf">emitSill</span><span class="p">(</span><span class="n">Mesh</span><span class="o">&amp;</span> <span class="n">b</span><span class="p">,</span> <span class="kt">bool</span> <span class="n">stoneAtP</span><span class="p">,</span> <span class="kt">bool</span> <span class="n">stoneAtQ</span><span class="p">)</span> <span class="p">{</span>
+    <span class="k">if</span> <span class="p">(</span><span class="n">stoneAtP</span> <span class="o">||</span> <span class="o">!</span><span class="n">stoneAtQ</span><span class="p">)</span> <span class="k">return</span><span class="p">;</span>
+    <span class="n">Geometry</span> <span class="n">face</span> <span class="o">=</span> <span class="n">quad</span><span class="p">(</span><span class="mi">8</span><span class="p">);</span>
+    <span class="k">for</span> <span class="p">(</span><span class="n">Vertex</span><span class="o">&amp;</span> <span class="n">v</span> <span class="o">:</span> <span class="n">face</span><span class="p">.</span><span class="n">vertices</span><span class="p">)</span> <span class="p">{</span>
+        <span class="n">v</span><span class="p">.</span><span class="n">p</span> <span class="o">=</span> <span class="p">{</span><span class="mi">0</span><span class="p">,</span> <span class="n">v</span><span class="p">.</span><span class="n">p</span><span class="p">.</span><span class="n">y</span><span class="p">,</span> <span class="mi">8</span> <span class="o">+</span> <span class="n">v</span><span class="p">.</span><span class="n">p</span><span class="p">.</span><span class="n">x</span><span class="p">};</span>
+        <span class="n">v</span><span class="p">.</span><span class="n">n</span> <span class="o">=</span> <span class="p">{</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">};</span>
+    <span class="p">}</span>
+    <span class="n">append</span><span class="p">(</span><span class="n">b</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="n">Material</span><span class="p">{},</span> <span class="n">face</span><span class="p">);</span>
+<span class="p">}</span>
 </code></pre></div></div>
 
-<p>取 <code class="language-plaintext highlighter-rouge">b = 1</code>，局部位移为 <code class="language-plaintext highlighter-rouge">(0, 0.75, 0)</code>，旋转和缩放保持默认。位于几何中心的顶点会落在 <code class="language-plaintext highlighter-rouge">(0.5, 0.75, 0.5)</code>。若把挂接原点也从几何中心算起，高度会变成 1.25，整块木牌上移半格。若木牌原本偏向一侧，转墙后木牌只转向却不换位置，就检查局部位移有没有一起乘上 <code class="language-plaintext highlighter-rouge">R块</code>。</p>
+<p>把这段代码接回开窗实验。P 在世界 <code class="language-plaintext highlighter-rouge">(15,8,8)</code>，Q 在 <code class="language-plaintext highlighter-rouge">(16,8,8)</code>。当 A 的 P 变成空气，B 的 Q 仍是石头时，<code class="language-plaintext highlighter-rouge">emitSill</code> 为 Q 生成负 X 面。它在 B 的局部坐标中位于 <code class="language-plaintext highlighter-rouge">x = 0</code>，世界位置由 B 的原点补回。沿正 Z、正 Y 展开四边形，两个方向的叉积指向负 X。两个布尔量必须来自已就绪的邻域快照。</p>
 
-<h3 id="43-灯身正常而灯钩消失时先查哪条材质路径">4.3 灯身正常而灯钩消失时先查哪条材质路径</h3>
+<p><code class="language-plaintext highlighter-rouge">input</code> 来自独立的模型快照，不得引用本次正在增长的数组。所有写入发生在尚未发布的构建结果上。输入错误或扩容失败时丢弃这次构建，保留活动网格。一个 <code class="language-plaintext highlighter-rouge">Page</code> 的引用只在这次 <code class="language-plaintext highlighter-rouge">append</code> 内有效，下一次扩容可能移动它。</p>
 
-<p>让灯身使用不透明材质，让挂钩靠 Alpha Test 裁出空隙。把同一模型作为主体和静态挂件分别放置，能检验一个常被忽略的边界。</p>
+<p>给窗台加两株草，动画组相同，相位不同。若只保留楼下“新增 12 个索引”，绘制时就找不到两份参数的边界。<code class="language-plaintext highlighter-rouge">custom</code> 路径每次追加都建独立范围，<code class="language-plaintext highlighter-rouge">phase</code> 随范围一起保存。若把着色参数存入单独数组，楼下写两条后记住游标 2，楼上新增一条时只消费编号 2。重置为 0 会重复前两条，过早清空又会让楼上找不到参数。可在最后一条图元取得参数引用后释放临时列表，资源本身要活到消费者用完。</p>
 
-<ul>
-  <li><strong>主体路径。</strong> <code class="language-plaintext highlighter-rouge">BlockModBase.cpp:3366 CreateBlockMeshForGameObject</code> 遇到分段几何时，会用 <code class="language-plaintext highlighter-rouge">ResolveGeomMtlForSubMesh</code> 为各段选择材质，再写入对应子网格。</li>
-  <li><strong>静态挂件路径。</strong> <code class="language-plaintext highlighter-rouge">BlockModBase.cpp:3713 AppendStaticMeshToSection</code> 在遍历前取一次默认材质和目标子网格。之后按掩码取出可见子模型的顶点，变换后继续写进这个子网格。</li>
-</ul>
+<h3 id="33-包围盒与绘制验证">3.3 包围盒与绘制验证</h3>
 
-<p>据此可以提出一个能验证的推断。只有挂件的镂空处被填实，且抓帧里挂钩也绑定了灯身的不透明材质，就应优先查这次材质选择。若挂钩根本没有顶点，先看掩码是否包含它、当前 LOD 有没有对应几何。若顶点和 Alpha Test 材质都正确，再查纹理和裁剪阈值。</p>
+<p>楼下的顶点高度在 <code class="language-plaintext highlighter-rouge">[0,1]</code>，楼上在 <code class="language-plaintext highlighter-rouge">[16,17]</code>。如果楼上沿用了从零开始统计的累计包围盒，贴地观察时楼上也会通过高度测试。正确做法是在新范围开始时重置包围盒，同时保留已经写入的顶点和索引。一个挂件伸出段边界时也要用变换后的顶点扩展盒子。</p>
 
-<p>这个对照给出了定位材质错误的办法。灯具在目标设备上的实际表现，还要用同一视角下的两次抓帧来确认。</p>
+<p>下面生成一组可检查的绘制命令。<code class="language-plaintext highlighter-rouge">firstIndex</code> 供接收元素偏移的接口使用，<code class="language-plaintext highlighter-rouge">byteOffset</code> 供接收字节的接口使用。实验用一段 Y 范围代替视锥的上下平面，同时检查每个索引是否真的指向本层、顶点是否在包围盒内。</p>
 
-<h2 id="5-拆掉楼上最后一块砖后谁清理旧网格">5. 拆掉楼上最后一块砖后谁清理旧网格</h2>
+<div class="language-cpp highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="k">struct</span> <span class="nc">Draw</span> <span class="p">{</span>
+    <span class="n">Key</span> <span class="n">key</span><span class="p">;</span>
+    <span class="n">Size</span> <span class="n">page</span><span class="p">,</span> <span class="n">firstIndex</span><span class="p">,</span> <span class="n">byteOffset</span><span class="p">,</span> <span class="n">count</span><span class="p">;</span>
+    <span class="kt">int</span> <span class="n">section</span><span class="p">,</span> <span class="n">phase</span><span class="p">;</span>
+<span class="p">};</span>
+<span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">Draw</span><span class="o">&gt;</span> <span class="n">draws</span><span class="p">(</span><span class="k">const</span> <span class="n">Mesh</span><span class="o">&amp;</span> <span class="n">mesh</span><span class="p">,</span> <span class="kt">float</span> <span class="n">bottom</span><span class="p">,</span> <span class="kt">float</span> <span class="n">top</span><span class="p">,</span>
+                        <span class="kt">bool</span> <span class="n">shadowPass</span> <span class="o">=</span> <span class="nb">false</span><span class="p">,</span> <span class="kt">bool</span> <span class="n">belowSize</span> <span class="o">=</span> <span class="nb">false</span><span class="p">)</span> <span class="p">{</span>
+    <span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">Draw</span><span class="o">&gt;</span> <span class="n">out</span><span class="p">;</span>
+    <span class="k">for</span> <span class="p">(</span><span class="k">const</span> <span class="k">auto</span><span class="o">&amp;</span> <span class="p">[</span><span class="n">key</span><span class="p">,</span> <span class="n">group</span><span class="p">]</span> <span class="o">:</span> <span class="n">mesh</span><span class="p">)</span> <span class="p">{</span>
+        <span class="k">if</span> <span class="p">(</span><span class="n">shadowPass</span> <span class="o">&amp;&amp;</span> <span class="o">!</span><span class="n">std</span><span class="o">::</span><span class="n">get</span><span class="o">&lt;</span><span class="mi">4</span><span class="o">&gt;</span><span class="p">(</span><span class="n">key</span><span class="p">))</span> <span class="k">continue</span><span class="p">;</span>
+        <span class="k">if</span> <span class="p">(</span><span class="n">belowSize</span> <span class="o">&amp;&amp;</span> <span class="n">group</span><span class="p">.</span><span class="n">smallCull</span><span class="p">)</span> <span class="k">continue</span><span class="p">;</span>
+        <span class="k">for</span> <span class="p">(</span><span class="n">Size</span> <span class="n">p</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">p</span> <span class="o">&lt;</span> <span class="n">group</span><span class="p">.</span><span class="n">pages</span><span class="p">.</span><span class="n">size</span><span class="p">();</span> <span class="o">++</span><span class="n">p</span><span class="p">)</span> <span class="p">{</span>
+            <span class="k">const</span> <span class="n">Page</span><span class="o">&amp;</span> <span class="n">page</span> <span class="o">=</span> <span class="n">group</span><span class="p">.</span><span class="n">pages</span><span class="p">[</span><span class="n">p</span><span class="p">];</span>
+            <span class="k">const</span> <span class="k">auto</span><span class="o">&amp;</span> <span class="n">ib</span> <span class="o">=</span> <span class="n">page</span><span class="p">.</span><span class="n">data</span><span class="p">.</span><span class="n">indices</span><span class="p">;</span>
+            <span class="k">for</span> <span class="p">(</span><span class="k">const</span> <span class="n">Range</span><span class="o">&amp;</span> <span class="n">r</span> <span class="o">:</span> <span class="n">page</span><span class="p">.</span><span class="n">ranges</span><span class="p">)</span> <span class="p">{</span>
+                <span class="n">check</span><span class="p">(</span><span class="o">!</span><span class="n">r</span><span class="p">.</span><span class="n">bounds</span><span class="p">.</span><span class="n">empty</span> <span class="o">&amp;&amp;</span> <span class="n">r</span><span class="p">.</span><span class="n">first</span> <span class="o">&lt;=</span> <span class="n">ib</span><span class="p">.</span><span class="n">size</span><span class="p">()</span> <span class="o">&amp;&amp;</span>
+                      <span class="n">r</span><span class="p">.</span><span class="n">count</span> <span class="o">&lt;=</span> <span class="n">ib</span><span class="p">.</span><span class="n">size</span><span class="p">()</span> <span class="o">-</span> <span class="n">r</span><span class="p">.</span><span class="n">first</span> <span class="o">&amp;&amp;</span> <span class="n">r</span><span class="p">.</span><span class="n">count</span> <span class="o">%</span> <span class="mi">3</span> <span class="o">==</span> <span class="mi">0</span><span class="p">,</span>
+                      <span class="s">"invalid range"</span><span class="p">);</span>
+                <span class="k">if</span> <span class="p">(</span><span class="n">r</span><span class="p">.</span><span class="n">bounds</span><span class="p">.</span><span class="n">hi</span><span class="p">.</span><span class="n">y</span> <span class="o">&lt;</span> <span class="n">bottom</span> <span class="o">||</span> <span class="n">r</span><span class="p">.</span><span class="n">bounds</span><span class="p">.</span><span class="n">lo</span><span class="p">.</span><span class="n">y</span> <span class="o">&gt;</span> <span class="n">top</span><span class="p">)</span> <span class="k">continue</span><span class="p">;</span>
+                <span class="k">for</span> <span class="p">(</span><span class="n">Size</span> <span class="n">i</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">i</span> <span class="o">&lt;</span> <span class="n">r</span><span class="p">.</span><span class="n">count</span><span class="p">;</span> <span class="o">++</span><span class="n">i</span><span class="p">)</span> <span class="p">{</span>
+                    <span class="k">const</span> <span class="n">Size</span> <span class="n">v</span> <span class="o">=</span> <span class="n">ib</span><span class="p">[</span><span class="n">r</span><span class="p">.</span><span class="n">first</span> <span class="o">+</span> <span class="n">i</span><span class="p">];</span>
+                    <span class="n">check</span><span class="p">(</span><span class="n">v</span> <span class="o">&gt;=</span> <span class="n">r</span><span class="p">.</span><span class="n">vertexBegin</span> <span class="o">&amp;&amp;</span> <span class="n">v</span> <span class="o">-</span> <span class="n">r</span><span class="p">.</span><span class="n">vertexBegin</span> <span class="o">&lt;</span> <span class="n">r</span><span class="p">.</span><span class="n">vertexCount</span><span class="p">,</span>
+                          <span class="s">"crossed section"</span><span class="p">);</span>
+                    <span class="n">check</span><span class="p">(</span><span class="n">r</span><span class="p">.</span><span class="n">bounds</span><span class="p">.</span><span class="n">contains</span><span class="p">(</span><span class="n">page</span><span class="p">.</span><span class="n">data</span><span class="p">.</span><span class="n">vertices</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">v</span><span class="p">).</span><span class="n">p</span><span class="p">),</span>
+                          <span class="s">"bounds miss"</span><span class="p">);</span>
+                <span class="p">}</span>
+                <span class="n">out</span><span class="p">.</span><span class="n">push_back</span><span class="p">({</span><span class="n">key</span><span class="p">,</span> <span class="n">p</span><span class="p">,</span> <span class="n">r</span><span class="p">.</span><span class="n">first</span><span class="p">,</span> <span class="n">r</span><span class="p">.</span><span class="n">first</span> <span class="o">*</span> <span class="k">sizeof</span><span class="p">(</span><span class="n">Index</span><span class="p">),</span>
+                               <span class="n">r</span><span class="p">.</span><span class="n">count</span><span class="p">,</span> <span class="n">r</span><span class="p">.</span><span class="n">section</span><span class="p">,</span> <span class="n">r</span><span class="p">.</span><span class="n">phase</span><span class="p">});</span>
+            <span class="p">}</span>
+        <span class="p">}</span>
+    <span class="p">}</span>
+    <span class="k">return</span> <span class="n">out</span><span class="p">;</span>
+<span class="p">}</span>
+</code></pre></div></div>
 
-<p>回到楼上，把灯和最后一块砖全部拆掉。方块数组已经空了。若渲染器此时直接跳过空层，上一轮写好的图元就没有机会被清掉。</p>
+<p>这段逐索引检查适合离线回归。正式绘制时把它放到调试构建或资源导入阶段。渲染器只需根据视图筛选范围，绑定 <code class="language-plaintext highlighter-rouge">(key, page)</code> 对应的缓冲和参数，按接口单位使用一个起点，提交 <code class="language-plaintext highlighter-rouge">count</code> 个索引。缓冲已经重定位过，顶点偏移保持零。</p>
 
-<h3 id="51-一格改动会标记几个段实际编译几层">5.1 一格改动会标记几个段，实际编译几层</h3>
+<h2 id="4-静态挂件与地形网格">4. 静态挂件与地形网格</h2>
 
-<p><code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/MiniCraftRenderer.cpp:878 SetBlocksDirty</code> 对单格修改检查周围 <code class="language-plaintext highlighter-rouge">3 × 3 × 3</code> 个位置，并把每个位置映射到段。相同段会重复出现。沿一个轴，只有局部坐标 0 或 15 会让邻域跨到另一段。设三个轴中恰有 <code class="language-plaintext highlighter-rouge">k</code> 个轴满足这个条件，去重后便有 <code class="language-plaintext highlighter-rouge">2^k</code> 个候选段。</p>
+<h3 id="41-模型资格与快照交接">4.1 模型资格与快照交接</h3>
+
+<p>楼下有一块固定木牌，楼上有一盏带镂空挂钩的长灯，灯旁还有跟随骨骼摆动的装饰。主机更新部件组件、标记区块，再把模型、挂点和变换传给其他客户端。各端根据本地资源构建网格，专用服务器无需创建这些渲染对象。</p>
+
+<p>判断合批资格应放在独立实体创建之前。参考路径要求挂点字符串为空，模型属于有效的方块模型类别，资源编号满足该类型要求，目标精度存在几何、至少一个网格和有效默认材质，同时没有独立实体需求。主体和挂件分开检查。即使主体必须交互，固定木牌仍可能进入地形。</p>
 
 <table>
   <thead>
     <tr>
-      <th>修改位置</th>
-      <th>一个局部坐标示例</th>
-      <th style="text-align: right">候选段数</th>
-      <th style="text-align: right">一段里符合条件的格子数</th>
+      <th>现场条件</th>
+      <th>交付方式</th>
+      <th>切换时的责任</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>木牌固定、资源齐备</td>
+      <td>组件缓存材质和静态资格，交地形任务</td>
+      <td>删除时重建所在列</td>
+    </tr>
+    <tr>
+      <td>灯身和灯钩可单独隐藏</td>
+      <td>快照保留子模型掩码及各段材质</td>
+      <td>显隐变化会改变范围和包围盒</td>
+    </tr>
+    <tr>
+      <td>装饰绑定骨骼</td>
+      <td>保持独立实体，随骨骼更新</td>
+      <td>从静态切过去要撤销旧几何</td>
+    </tr>
+    <tr>
+      <td>目标 LOD 没有模型</td>
+      <td>保留可用精度或转独立路径</td>
+      <td>禁止把资源尚未就绪当成永久空结果</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>主线程可以随时删灯。后台如果还拿着部件列表里的指针，很容易访问已经回收的对象。下面只在锁内交换或复制描述列表，几何和材质通过不可变资源保活。示例的 <code class="language-plaintext highlighter-rouge">supported</code> 由模型解析阶段给出，已包含资源类别、编号和目标精度检查。</p>
+
+<div class="language-cpp highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="k">struct</span> <span class="nc">Piece</span> <span class="p">{</span> <span class="n">Material</span> <span class="n">material</span><span class="p">;</span> <span class="n">Geometry</span> <span class="n">shape</span><span class="p">;</span> <span class="p">};</span>
+<span class="k">using</span> <span class="n">Model</span> <span class="o">=</span> <span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">Piece</span><span class="o">&gt;</span><span class="p">;</span>
+<span class="k">struct</span> <span class="nc">Part</span> <span class="p">{</span>
+    <span class="n">std</span><span class="o">::</span><span class="n">shared_ptr</span><span class="o">&lt;</span><span class="k">const</span> <span class="n">Model</span><span class="o">&gt;</span> <span class="n">model</span><span class="p">;</span>
+    <span class="n">Vec</span> <span class="n">block</span><span class="p">{},</span> <span class="n">offset</span><span class="p">{},</span> <span class="n">scale</span><span class="p">{</span><span class="mi">1</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">1</span><span class="p">};</span>
+    <span class="kt">float</span> <span class="n">blockYaw</span> <span class="o">=</span> <span class="mi">0</span><span class="p">,</span> <span class="n">partYaw</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+    <span class="n">std</span><span class="o">::</span><span class="kt">uint32_t</span> <span class="n">mask</span> <span class="o">=</span> <span class="mi">1</span><span class="p">;</span>
+    <span class="kt">bool</span> <span class="n">anchored</span> <span class="o">=</span> <span class="nb">false</span><span class="p">,</span> <span class="n">entity</span> <span class="o">=</span> <span class="nb">false</span><span class="p">,</span> <span class="n">supported</span> <span class="o">=</span> <span class="nb">true</span><span class="p">;</span>
+<span class="p">};</span>
+<span class="k">enum</span> <span class="k">class</span> <span class="nc">Route</span> <span class="p">{</span> <span class="n">Hidden</span><span class="p">,</span> <span class="n">Static</span><span class="p">,</span> <span class="n">Separate</span> <span class="p">};</span>
+<span class="n">Route</span> <span class="nf">classify</span><span class="p">(</span><span class="k">const</span> <span class="n">Part</span><span class="o">&amp;</span> <span class="n">p</span><span class="p">)</span> <span class="p">{</span>
+    <span class="k">if</span> <span class="p">(</span><span class="n">p</span><span class="p">.</span><span class="n">mask</span> <span class="o">==</span> <span class="mi">0</span><span class="p">)</span> <span class="k">return</span> <span class="n">Route</span><span class="o">::</span><span class="n">Hidden</span><span class="p">;</span>
+    <span class="k">if</span> <span class="p">(</span><span class="n">p</span><span class="p">.</span><span class="n">anchored</span> <span class="o">||</span> <span class="n">p</span><span class="p">.</span><span class="n">entity</span> <span class="o">||</span> <span class="o">!</span><span class="n">p</span><span class="p">.</span><span class="n">supported</span> <span class="o">||</span> <span class="o">!</span><span class="n">p</span><span class="p">.</span><span class="n">model</span> <span class="o">||</span>
+        <span class="n">p</span><span class="p">.</span><span class="n">model</span><span class="o">-&gt;</span><span class="n">empty</span><span class="p">()</span> <span class="o">||</span> <span class="n">p</span><span class="p">.</span><span class="n">model</span><span class="o">-&gt;</span><span class="n">size</span><span class="p">()</span> <span class="o">&gt;</span> <span class="mi">32</span> <span class="o">||</span>
+        <span class="o">!</span><span class="p">(</span><span class="n">p</span><span class="p">.</span><span class="n">scale</span><span class="p">.</span><span class="n">x</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="o">&amp;&amp;</span> <span class="n">p</span><span class="p">.</span><span class="n">scale</span><span class="p">.</span><span class="n">y</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="o">&amp;&amp;</span> <span class="n">p</span><span class="p">.</span><span class="n">scale</span><span class="p">.</span><span class="n">z</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">))</span>
+        <span class="k">return</span> <span class="n">Route</span><span class="o">::</span><span class="n">Separate</span><span class="p">;</span>
+    <span class="kt">bool</span> <span class="n">visible</span> <span class="o">=</span> <span class="nb">false</span><span class="p">;</span>
+    <span class="k">for</span> <span class="p">(</span><span class="n">Size</span> <span class="n">i</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">i</span> <span class="o">&lt;</span> <span class="n">p</span><span class="p">.</span><span class="n">model</span><span class="o">-&gt;</span><span class="n">size</span><span class="p">();</span> <span class="o">++</span><span class="n">i</span><span class="p">)</span>
+        <span class="k">if</span> <span class="p">(</span><span class="n">p</span><span class="p">.</span><span class="n">mask</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="kt">uint32_t</span><span class="p">{</span><span class="mi">1</span><span class="p">}</span> <span class="o">&lt;&lt;</span> <span class="n">i</span><span class="p">))</span> <span class="p">{</span>
+            <span class="k">if</span> <span class="p">(</span><span class="n">p</span><span class="p">.</span><span class="n">model</span><span class="o">-&gt;</span><span class="n">at</span><span class="p">(</span><span class="n">i</span><span class="p">).</span><span class="n">shape</span><span class="p">.</span><span class="n">vertices</span><span class="p">.</span><span class="n">empty</span><span class="p">())</span> <span class="k">return</span> <span class="n">Route</span><span class="o">::</span><span class="n">Separate</span><span class="p">;</span>
+            <span class="n">visible</span> <span class="o">=</span> <span class="nb">true</span><span class="p">;</span>
+        <span class="p">}</span>
+    <span class="k">return</span> <span class="n">visible</span> <span class="o">?</span> <span class="n">Route</span><span class="o">::</span><span class="n">Static</span> <span class="o">:</span> <span class="n">Route</span><span class="o">::</span><span class="n">Hidden</span><span class="p">;</span>
+<span class="p">}</span>
+<span class="k">class</span> <span class="nc">Parts</span> <span class="p">{</span>
+    <span class="n">std</span><span class="o">::</span><span class="n">mutex</span> <span class="n">guard</span><span class="p">;</span>
+    <span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">Part</span><span class="o">&gt;</span> <span class="n">ready</span><span class="p">;</span>
+<span class="nl">public:</span>
+    <span class="kt">void</span> <span class="n">publish</span><span class="p">(</span><span class="k">const</span> <span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">Part</span><span class="o">&gt;&amp;</span> <span class="n">current</span><span class="p">)</span> <span class="p">{</span>
+        <span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">Part</span><span class="o">&gt;</span> <span class="n">next</span><span class="p">;</span>
+        <span class="k">for</span> <span class="p">(</span><span class="k">const</span> <span class="k">auto</span><span class="o">&amp;</span> <span class="n">p</span> <span class="o">:</span> <span class="n">current</span><span class="p">)</span>
+            <span class="k">if</span> <span class="p">(</span><span class="n">classify</span><span class="p">(</span><span class="n">p</span><span class="p">)</span> <span class="o">==</span> <span class="n">Route</span><span class="o">::</span><span class="n">Static</span><span class="p">)</span> <span class="n">next</span><span class="p">.</span><span class="n">push_back</span><span class="p">(</span><span class="n">p</span><span class="p">);</span>
+        <span class="n">std</span><span class="o">::</span><span class="n">lock_guard</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">mutex</span><span class="o">&gt;</span> <span class="n">lock</span><span class="p">(</span><span class="n">guard</span><span class="p">);</span>
+        <span class="n">ready</span><span class="p">.</span><span class="n">swap</span><span class="p">(</span><span class="n">next</span><span class="p">);</span>
+    <span class="p">}</span>
+    <span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">Part</span><span class="o">&gt;</span> <span class="n">capture</span><span class="p">()</span> <span class="p">{</span>
+        <span class="n">std</span><span class="o">::</span><span class="n">lock_guard</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">mutex</span><span class="o">&gt;</span> <span class="n">lock</span><span class="p">(</span><span class="n">guard</span><span class="p">);</span>
+        <span class="k">return</span> <span class="n">ready</span><span class="p">;</span>
+    <span class="p">}</span>
+<span class="p">};</span>
+</code></pre></div></div>
+
+<p><code class="language-plaintext highlighter-rouge">publish</code> 只负责给地形任务准备静态输入。上层对 <code class="language-plaintext highlighter-rouge">Separate</code> 启动独立加载，对 <code class="language-plaintext highlighter-rouge">Hidden</code> 隐藏旧对象。超过 32 个子模型时转独立路径，避免 32 位掩码移位越界。生产中要把模型版本、材质和纹理的生命周期一起纳入快照。只复制列表无法使释放掉的 GPU 资源复活。</p>
+
+<h3 id="42-挂点变换与法线">4.2 挂点变换与法线</h3>
+
+<p>方块坐标取底面角点，模型顶点按单位立方体制作。木牌的局部位移相对<strong>方块底面中心</strong>，模型自身旋转和缩放却围绕<strong>几何中心</strong>。混用这两个原点会产生稳定的半格偏差。</p>
+
+<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>挂接点 = 方块位置 + (b/2, 0, b/2) + 方块旋转 × 局部位移
+组合旋转 = 方块旋转 × 部件旋转
+输出顶点 = 挂接点 + 组合旋转 × [缩放 ⊙ (模型顶点 − (b/2, b/2, b/2))]
+</code></pre></div></div>
+
+<p><code class="language-plaintext highlighter-rouge">b</code> 是方块边长，<code class="language-plaintext highlighter-rouge">⊙</code> 表示按分量相乘。取 <code class="language-plaintext highlighter-rouge">b = 1</code>，位移 <code class="language-plaintext highlighter-rouge">(0,0.75,0)</code>，两次旋转均为零。模型中心应落在 <code class="language-plaintext highlighter-rouge">(0.5,0.75,0.5)</code>。若 Y 是 1.25，先查挂接点。若木牌朝向转了却仍在原来一侧，检查局部位移有没有乘方块旋转。</p>
+
+<p>参考路径对法线只执行旋转和归一化，适用于统一正缩放。长灯往往逐轴拉伸，斜面法线需要按线性变换的逆转置处理。下面限制为绕 Y 轴的旋转和正缩放。缩放后再旋转顶点，对法线则先除各轴缩放量，再旋转和归一化。</p>
+
+<div class="language-cpp highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="n">Vec</span> <span class="nf">add</span><span class="p">(</span><span class="n">Vec</span> <span class="n">a</span><span class="p">,</span> <span class="n">Vec</span> <span class="n">b</span><span class="p">)</span> <span class="p">{</span> <span class="k">return</span> <span class="p">{</span><span class="n">a</span><span class="p">.</span><span class="n">x</span> <span class="o">+</span> <span class="n">b</span><span class="p">.</span><span class="n">x</span><span class="p">,</span> <span class="n">a</span><span class="p">.</span><span class="n">y</span> <span class="o">+</span> <span class="n">b</span><span class="p">.</span><span class="n">y</span><span class="p">,</span> <span class="n">a</span><span class="p">.</span><span class="n">z</span> <span class="o">+</span> <span class="n">b</span><span class="p">.</span><span class="n">z</span><span class="p">};</span> <span class="p">}</span>
+<span class="n">Vec</span> <span class="nf">rotate</span><span class="p">(</span><span class="n">Vec</span> <span class="n">v</span><span class="p">,</span> <span class="kt">float</span> <span class="n">radians</span><span class="p">)</span> <span class="p">{</span>
+    <span class="kt">float</span> <span class="n">c</span> <span class="o">=</span> <span class="n">std</span><span class="o">::</span><span class="n">cos</span><span class="p">(</span><span class="n">radians</span><span class="p">),</span> <span class="n">s</span> <span class="o">=</span> <span class="n">std</span><span class="o">::</span><span class="n">sin</span><span class="p">(</span><span class="n">radians</span><span class="p">);</span>
+    <span class="k">return</span> <span class="p">{</span><span class="n">c</span> <span class="o">*</span> <span class="n">v</span><span class="p">.</span><span class="n">x</span> <span class="o">+</span> <span class="n">s</span> <span class="o">*</span> <span class="n">v</span><span class="p">.</span><span class="n">z</span><span class="p">,</span> <span class="n">v</span><span class="p">.</span><span class="n">y</span><span class="p">,</span> <span class="n">c</span> <span class="o">*</span> <span class="n">v</span><span class="p">.</span><span class="n">z</span> <span class="o">-</span> <span class="n">s</span> <span class="o">*</span> <span class="n">v</span><span class="p">.</span><span class="n">x</span><span class="p">};</span>
+<span class="p">}</span>
+<span class="n">Vec</span> <span class="nf">unit</span><span class="p">(</span><span class="n">Vec</span> <span class="n">n</span><span class="p">)</span> <span class="p">{</span>
+    <span class="kt">float</span> <span class="n">length</span> <span class="o">=</span> <span class="n">std</span><span class="o">::</span><span class="n">sqrt</span><span class="p">(</span><span class="n">n</span><span class="p">.</span><span class="n">x</span><span class="o">*</span><span class="n">n</span><span class="p">.</span><span class="n">x</span> <span class="o">+</span> <span class="n">n</span><span class="p">.</span><span class="n">y</span><span class="o">*</span><span class="n">n</span><span class="p">.</span><span class="n">y</span> <span class="o">+</span> <span class="n">n</span><span class="p">.</span><span class="n">z</span><span class="o">*</span><span class="n">n</span><span class="p">.</span><span class="n">z</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">isfinite</span><span class="p">(</span><span class="n">length</span><span class="p">)</span> <span class="o">&amp;&amp;</span> <span class="n">length</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">,</span> <span class="s">"bad normal"</span><span class="p">);</span>
+    <span class="k">return</span> <span class="p">{</span><span class="n">n</span><span class="p">.</span><span class="n">x</span> <span class="o">/</span> <span class="n">length</span><span class="p">,</span> <span class="n">n</span><span class="p">.</span><span class="n">y</span> <span class="o">/</span> <span class="n">length</span><span class="p">,</span> <span class="n">n</span><span class="p">.</span><span class="n">z</span> <span class="o">/</span> <span class="n">length</span><span class="p">};</span>
+<span class="p">}</span>
+<span class="n">Vertex</span> <span class="nf">transform</span><span class="p">(</span><span class="n">Vertex</span> <span class="n">v</span><span class="p">,</span> <span class="k">const</span> <span class="n">Part</span><span class="o">&amp;</span> <span class="n">part</span><span class="p">)</span> <span class="p">{</span>
+    <span class="k">const</span> <span class="n">Vec</span> <span class="n">s</span> <span class="o">=</span> <span class="n">part</span><span class="p">.</span><span class="n">scale</span><span class="p">;</span>
+    <span class="n">Vec</span> <span class="n">origin</span> <span class="o">=</span> <span class="n">add</span><span class="p">(</span><span class="n">add</span><span class="p">(</span><span class="n">part</span><span class="p">.</span><span class="n">block</span><span class="p">,</span> <span class="p">{</span><span class="mf">0.5f</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mf">0.5f</span><span class="p">}),</span>
+                     <span class="n">rotate</span><span class="p">(</span><span class="n">part</span><span class="p">.</span><span class="n">offset</span><span class="p">,</span> <span class="n">part</span><span class="p">.</span><span class="n">blockYaw</span><span class="p">));</span>
+    <span class="n">Vec</span> <span class="n">local</span><span class="p">{(</span><span class="n">v</span><span class="p">.</span><span class="n">p</span><span class="p">.</span><span class="n">x</span> <span class="o">-</span> <span class="mf">0.5f</span><span class="p">)</span> <span class="o">*</span> <span class="n">s</span><span class="p">.</span><span class="n">x</span><span class="p">,</span> <span class="p">(</span><span class="n">v</span><span class="p">.</span><span class="n">p</span><span class="p">.</span><span class="n">y</span> <span class="o">-</span> <span class="mf">0.5f</span><span class="p">)</span> <span class="o">*</span> <span class="n">s</span><span class="p">.</span><span class="n">y</span><span class="p">,</span> <span class="p">(</span><span class="n">v</span><span class="p">.</span><span class="n">p</span><span class="p">.</span><span class="n">z</span> <span class="o">-</span> <span class="mf">0.5f</span><span class="p">)</span> <span class="o">*</span> <span class="n">s</span><span class="p">.</span><span class="n">z</span><span class="p">};</span>
+    <span class="k">const</span> <span class="kt">float</span> <span class="n">yaw</span> <span class="o">=</span> <span class="n">part</span><span class="p">.</span><span class="n">blockYaw</span> <span class="o">+</span> <span class="n">part</span><span class="p">.</span><span class="n">partYaw</span><span class="p">;</span>
+    <span class="n">v</span><span class="p">.</span><span class="n">p</span> <span class="o">=</span> <span class="n">add</span><span class="p">(</span><span class="n">origin</span><span class="p">,</span> <span class="n">rotate</span><span class="p">(</span><span class="n">local</span><span class="p">,</span> <span class="n">yaw</span><span class="p">));</span>
+    <span class="n">Vec</span> <span class="n">normal</span><span class="p">{</span><span class="n">v</span><span class="p">.</span><span class="n">n</span><span class="p">.</span><span class="n">x</span> <span class="o">/</span> <span class="n">s</span><span class="p">.</span><span class="n">x</span><span class="p">,</span> <span class="n">v</span><span class="p">.</span><span class="n">n</span><span class="p">.</span><span class="n">y</span> <span class="o">/</span> <span class="n">s</span><span class="p">.</span><span class="n">y</span><span class="p">,</span> <span class="n">v</span><span class="p">.</span><span class="n">n</span><span class="p">.</span><span class="n">z</span> <span class="o">/</span> <span class="n">s</span><span class="p">.</span><span class="n">z</span><span class="p">};</span>
+    <span class="n">v</span><span class="p">.</span><span class="n">n</span> <span class="o">=</span> <span class="n">unit</span><span class="p">(</span><span class="n">rotate</span><span class="p">(</span><span class="n">normal</span><span class="p">,</span> <span class="n">yaw</span><span class="p">));</span>
+    <span class="k">return</span> <span class="n">v</span><span class="p">;</span>
+<span class="p">}</span>
+<span class="kt">void</span> <span class="nf">bake</span><span class="p">(</span><span class="n">Mesh</span><span class="o">&amp;</span> <span class="n">mesh</span><span class="p">,</span> <span class="kt">int</span> <span class="n">section</span><span class="p">,</span> <span class="k">const</span> <span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">Part</span><span class="o">&gt;&amp;</span> <span class="n">snapshot</span><span class="p">)</span> <span class="p">{</span>
+    <span class="k">for</span> <span class="p">(</span><span class="k">const</span> <span class="k">auto</span><span class="o">&amp;</span> <span class="n">p</span> <span class="o">:</span> <span class="n">snapshot</span><span class="p">)</span> <span class="p">{</span>
+        <span class="n">check</span><span class="p">(</span><span class="n">classify</span><span class="p">(</span><span class="n">p</span><span class="p">)</span> <span class="o">==</span> <span class="n">Route</span><span class="o">::</span><span class="n">Static</span><span class="p">,</span> <span class="s">"invalid static part"</span><span class="p">);</span>
+        <span class="k">for</span> <span class="p">(</span><span class="n">Size</span> <span class="n">i</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">i</span> <span class="o">&lt;</span> <span class="n">p</span><span class="p">.</span><span class="n">model</span><span class="o">-&gt;</span><span class="n">size</span><span class="p">();</span> <span class="o">++</span><span class="n">i</span><span class="p">)</span> <span class="p">{</span>
+            <span class="k">if</span> <span class="p">(</span><span class="o">!</span><span class="p">(</span><span class="n">p</span><span class="p">.</span><span class="n">mask</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="kt">uint32_t</span><span class="p">{</span><span class="mi">1</span><span class="p">}</span> <span class="o">&lt;&lt;</span> <span class="n">i</span><span class="p">)))</span> <span class="k">continue</span><span class="p">;</span>
+            <span class="k">const</span> <span class="n">Piece</span><span class="o">&amp;</span> <span class="n">piece</span> <span class="o">=</span> <span class="n">p</span><span class="p">.</span><span class="n">model</span><span class="o">-&gt;</span><span class="n">at</span><span class="p">(</span><span class="n">i</span><span class="p">);</span>
+            <span class="n">Geometry</span> <span class="n">transformed</span> <span class="o">=</span> <span class="n">piece</span><span class="p">.</span><span class="n">shape</span><span class="p">;</span>
+            <span class="k">for</span> <span class="p">(</span><span class="k">auto</span><span class="o">&amp;</span> <span class="n">v</span> <span class="o">:</span> <span class="n">transformed</span><span class="p">.</span><span class="n">vertices</span><span class="p">)</span> <span class="n">v</span> <span class="o">=</span> <span class="n">transform</span><span class="p">(</span><span class="n">v</span><span class="p">,</span> <span class="n">p</span><span class="p">);</span>
+            <span class="n">append</span><span class="p">(</span><span class="n">mesh</span><span class="p">,</span> <span class="n">section</span><span class="p">,</span> <span class="n">piece</span><span class="p">.</span><span class="n">material</span><span class="p">,</span> <span class="n">transformed</span><span class="p">);</span>
+        <span class="p">}</span>
+    <span class="p">}</span>
+<span class="p">}</span>
+</code></pre></div></div>
+
+<p>两个偏航角可以相加。推广到任意轴要按顺序组合旋转矩阵或四元数。镜像缩放还要处理三角形绕序和切线手性，实验统一回退独立路径。带法线贴图的资产还需变换切线并与法线重新正交化。若网格顶点烘入方块光，优先用部件提供的覆盖值，否则从快照取挂接方块的光。光值也要参与失效判定。</p>
+
+<h3 id="43-灯身与灯钩的材质">4.3 灯身与灯钩的材质</h3>
+
+<p>灯身用不透明材质，挂钩用 Alpha Test 裁出空隙。把同一个灯模型分别作为主体和挂件放在并排两格，使用同一个视角和精度抓帧。主体按子模型解析材质，某些静态追加路径却只在遍历前取一次默认材质，随后将所有可见部件写进同一组。这样即便掩码完全正确，挂钩也可能失去镂空。</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>抓帧现象</th>
+      <th>先验证</th>
+      <th>处理</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>完全没有挂钩三角形</td>
+      <td>掩码的第 1 位、目标 LOD、快照版本</td>
+      <td>补资源或修正显隐</td>
+    </tr>
+    <tr>
+      <td>有顶点，镂空变实心</td>
+      <td>挂钩是否绑定了灯身的不透明管线</td>
+      <td>像 <code class="language-plaintext highlighter-rouge">bake</code> 那样逐件解析材质，无法表达时保留独立对象</td>
+    </tr>
+    <tr>
+      <td>挂钩已走裁剪管线仍消失</td>
+      <td>UV、纹理页、Alpha 通道和裁剪阈值</td>
+      <td>在像素调试中查看裁剪前的值</td>
+    </tr>
+    <tr>
+      <td>转墙后主体正确，挂钩偏半格</td>
+      <td>变换后的中心和三个坐标轴</td>
+      <td>分别核对底面中心、模型中心和位移旋转</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>这组对照能区分资源缺失和材质选错。观察到挂钩消失时，先确认几何存在，再查像素是否被裁剪。</p>
+
+<h2 id="5-编辑后的局部重建">5. 编辑后的局部重建</h2>
+
+<h3 id="51-标脏范围与编译粒度">5.1 标脏范围与编译粒度</h3>
+
+<p>拆掉楼上的最后一块砖，楼下哪些工作能复用？先看邻域。改动一格会改变相邻方块的面，还可能影响顶点的邻域采样。这里沿三个轴各扩一格，遍历 27 个位置并映射到段。只有局部坐标 0 和 15 会让该轴跨段。若恰好有 k 个轴在边界，去重后就是 <code class="language-plaintext highlighter-rouge">2^k</code> 个候选段。</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>位置</th>
+      <th>局部坐标示例</th>
+      <th style="text-align: right">候选段</th>
+      <th style="text-align: right">16³ 段内出现次数</th>
     </tr>
   </thead>
   <tbody>
     <tr>
       <td>内部</td>
-      <td>(8, 8, 8)</td>
+      <td>(8,8,8)</td>
       <td style="text-align: right">1</td>
       <td style="text-align: right">14³ = 2,744</td>
     </tr>
     <tr>
-      <td>面上</td>
-      <td>(15, 8, 8)</td>
+      <td>面</td>
+      <td>(15,8,8)</td>
       <td style="text-align: right">2</td>
       <td style="text-align: right">3 × 2 × 14² = 1,176</td>
     </tr>
     <tr>
-      <td>棱上</td>
-      <td>(15, 15, 8)</td>
+      <td>棱</td>
+      <td>(15,15,8)</td>
       <td style="text-align: right">4</td>
       <td style="text-align: right">3 × 2² × 14 = 168</td>
     </tr>
     <tr>
-      <td>角上</td>
-      <td>(15, 15, 15)</td>
+      <td>角</td>
+      <td>(15,15,15)</td>
       <td style="text-align: right">8</td>
       <td style="text-align: right">2³ = 8</td>
     </tr>
   </tbody>
 </table>
 
-<p>例如面上要先选一个轴，再选它的低端或高端，另外两轴各有 14 个内部位置。四行相加正好是 4,096。用下面的伪代码分别枚举原点为 <code class="language-plaintext highlighter-rouge">(0, 0, 0)</code> 和 <code class="language-plaintext highlighter-rouge">(−16, −16, −16)</code> 的段，两次都得到表中的四组计数。</p>
+<p>四项和为 4,096。面上的计数先选一根轴，再选它的低端或高端，另两轴各有 14 个内部位置。用下面的代码把段原点换成 <code class="language-plaintext highlighter-rouge">(−16,−16,−16)</code>，结果应该保持相同。若负方向出现额外边界，先检查有符号除法有没有向下取整。</p>
 
-<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>对段内每个世界位置 P
-    候选段 = 空集合
-    对三个轴各取 −1、0、1 组成的 27 个偏移 D
-        候选段加入 floor((P + D) / 16)    按分量向下取整
-    计数[候选段的大小] 加一
+<div class="language-cpp highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="k">using</span> <span class="n">Section</span> <span class="o">=</span> <span class="n">std</span><span class="o">::</span><span class="n">tuple</span><span class="o">&lt;</span><span class="kt">int</span><span class="p">,</span> <span class="kt">int</span><span class="p">,</span> <span class="kt">int</span><span class="o">&gt;</span><span class="p">;</span>
+<span class="kt">int</span> <span class="nf">sectionOf</span><span class="p">(</span><span class="kt">int</span> <span class="n">x</span><span class="p">)</span> <span class="p">{</span> <span class="k">return</span> <span class="n">x</span> <span class="o">/</span> <span class="mi">16</span> <span class="o">-</span> <span class="p">(</span><span class="n">x</span> <span class="o">%</span> <span class="mi">16</span> <span class="o">&lt;</span> <span class="mi">0</span> <span class="o">?</span> <span class="mi">1</span> <span class="o">:</span> <span class="mi">0</span><span class="p">);</span> <span class="p">}</span>
+<span class="n">std</span><span class="o">::</span><span class="n">set</span><span class="o">&lt;</span><span class="n">Section</span><span class="o">&gt;</span> <span class="n">dirty</span><span class="p">(</span><span class="kt">int</span> <span class="n">x</span><span class="p">,</span> <span class="kt">int</span> <span class="n">y</span><span class="p">,</span> <span class="kt">int</span> <span class="n">z</span><span class="p">)</span> <span class="p">{</span>
+    <span class="n">std</span><span class="o">::</span><span class="n">set</span><span class="o">&lt;</span><span class="n">Section</span><span class="o">&gt;</span> <span class="n">out</span><span class="p">;</span>
+    <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">i</span> <span class="o">=</span> <span class="o">-</span><span class="mi">1</span><span class="p">;</span> <span class="n">i</span> <span class="o">&lt;=</span> <span class="mi">1</span><span class="p">;</span> <span class="o">++</span><span class="n">i</span><span class="p">)</span>
+        <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">j</span> <span class="o">=</span> <span class="o">-</span><span class="mi">1</span><span class="p">;</span> <span class="n">j</span> <span class="o">&lt;=</span> <span class="mi">1</span><span class="p">;</span> <span class="o">++</span><span class="n">j</span><span class="p">)</span>
+            <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">k</span> <span class="o">=</span> <span class="o">-</span><span class="mi">1</span><span class="p">;</span> <span class="n">k</span> <span class="o">&lt;=</span> <span class="mi">1</span><span class="p">;</span> <span class="o">++</span><span class="n">k</span><span class="p">)</span>
+                <span class="n">out</span><span class="p">.</span><span class="n">emplace</span><span class="p">(</span><span class="n">sectionOf</span><span class="p">(</span><span class="n">x</span><span class="o">+</span><span class="n">i</span><span class="p">),</span> <span class="n">sectionOf</span><span class="p">(</span><span class="n">y</span><span class="o">+</span><span class="n">j</span><span class="p">),</span> <span class="n">sectionOf</span><span class="p">(</span><span class="n">z</span><span class="o">+</span><span class="n">k</span><span class="p">));</span>
+    <span class="k">return</span> <span class="n">out</span><span class="p">;</span>
+<span class="p">}</span>
+<span class="n">Size</span> <span class="nf">columns</span><span class="p">(</span><span class="k">const</span> <span class="n">std</span><span class="o">::</span><span class="n">set</span><span class="o">&lt;</span><span class="n">Section</span><span class="o">&gt;&amp;</span> <span class="n">sections</span><span class="p">)</span> <span class="p">{</span>
+    <span class="n">std</span><span class="o">::</span><span class="n">set</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">pair</span><span class="o">&lt;</span><span class="kt">int</span><span class="p">,</span> <span class="kt">int</span><span class="o">&gt;&gt;</span> <span class="n">distinct</span><span class="p">;</span>
+    <span class="k">for</span> <span class="p">(</span><span class="k">const</span> <span class="k">auto</span><span class="o">&amp;</span> <span class="n">s</span> <span class="o">:</span> <span class="n">sections</span><span class="p">)</span> <span class="n">distinct</span><span class="p">.</span><span class="n">emplace</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">get</span><span class="o">&lt;</span><span class="mi">0</span><span class="o">&gt;</span><span class="p">(</span><span class="n">s</span><span class="p">),</span> <span class="n">std</span><span class="o">::</span><span class="n">get</span><span class="o">&lt;</span><span class="mi">2</span><span class="o">&gt;</span><span class="p">(</span><span class="n">s</span><span class="p">));</span>
+    <span class="k">return</span> <span class="n">distinct</span><span class="p">.</span><span class="n">size</span><span class="p">();</span>
+<span class="p">}</span>
+<span class="n">std</span><span class="o">::</span><span class="n">array</span><span class="o">&lt;</span><span class="kt">int</span><span class="p">,</span> <span class="mi">9</span><span class="o">&gt;</span> <span class="n">histogram</span><span class="p">(</span><span class="kt">int</span> <span class="n">origin</span><span class="p">)</span> <span class="p">{</span>
+    <span class="n">std</span><span class="o">::</span><span class="n">array</span><span class="o">&lt;</span><span class="kt">int</span><span class="p">,</span> <span class="mi">9</span><span class="o">&gt;</span> <span class="n">counts</span><span class="p">{};</span>
+    <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">x</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">x</span> <span class="o">&lt;</span> <span class="mi">16</span><span class="p">;</span> <span class="o">++</span><span class="n">x</span><span class="p">)</span>
+        <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">y</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">y</span> <span class="o">&lt;</span> <span class="mi">16</span><span class="p">;</span> <span class="o">++</span><span class="n">y</span><span class="p">)</span>
+            <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">z</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">z</span> <span class="o">&lt;</span> <span class="mi">16</span><span class="p">;</span> <span class="o">++</span><span class="n">z</span><span class="p">)</span>
+                <span class="o">++</span><span class="n">counts</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">dirty</span><span class="p">(</span><span class="n">x</span> <span class="o">+</span> <span class="n">origin</span><span class="p">,</span> <span class="n">y</span> <span class="o">+</span> <span class="n">origin</span><span class="p">,</span> <span class="n">z</span> <span class="o">+</span> <span class="n">origin</span><span class="p">).</span><span class="n">size</span><span class="p">());</span>
+    <span class="k">return</span> <span class="n">counts</span><span class="p">;</span>
+<span class="p">}</span>
 </code></pre></div></div>
 
-<p>再对照两个同样只涉及两段的位置。改 <code class="language-plaintext highlighter-rouge">(8, 15, 8)</code> 时跨的是高度，两段仍在同一列。改 <code class="language-plaintext highlighter-rouge">(15, 8, 8)</code> 时跨的是 X，已经涉及两列。两者候选段数相同，调度器看到的区块坐标数却不同。</p>
+<p>改 <code class="language-plaintext highlighter-rouge">(8,15,8)</code> 和改 <code class="language-plaintext highlighter-rouge">(15,8,8)</code> 都涉及两个段。前者是同一列的上下两段，后者涉及两列。参考路径认领一列后重新遍历高度，跳过缺席、未进入编译状态和没有旧数据的空层。可见性计算的脏标志决定是否重算各面的连通性，其他满足条件的层也可能进入几何构建。全量、圆角变化和仅更新远景又有不同工作量。</p>
 
-<p><code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/ViewSection.cpp:214 BeginCompileChunk</code> 会遍历整列，跳过缺失或未进入编译状态的视图段，再看空层和旧网格。带有 <code class="language-plaintext highlighter-rouge">IsCompileSectionDirty</code> 标记的层会新建 <code class="language-plaintext highlighter-rouge">CompileSection</code>，用来计算各个面之间的可见性。没有这个标记的层只要满足前面的判断，也会进入几何任务。<code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/RenderSection.cpp:230 CompileSectionMesh</code> 还会区分全量、圆角和仅更新 LOD 的工作。因此，<strong>候选段、排队的列、实际编译的层和上传字节数</strong>要分开记录。</p>
+<p>因此性能面板要同时保留四个数，分别是去重后的候选段、实际入队的区块列、参与构建的层和上传字节。即使只添了一张面，这一列也可能需要重新上传整份共享缓冲。对于很长的挂件，还要把新旧包围盒一同纳入失效范围，一格邻域只对有限的局部采样成立。</p>
 
-<h3 id="52-空层空列和切换挂点怎样处理旧数据">5.2 空层、空列和切换挂点怎样处理旧数据</h3>
+<h3 id="52-空结果与过期任务">5.2 空结果与过期任务</h3>
 
-<p>先看一段数据为空时的判断。<code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/RenderSection.cpp:550 HasRenderMeshData</code> 同时看普通与 LOD 渲染器。只检查普通网格，拉远镜头后就会漏掉只剩远景数据的层。</p>
+<p>一份新网格覆盖整列时，清理逻辑也要以整列为准。若楼上已经空了就立刻返回，旧图元会永远留在场景中。若把构建失败也当空结果发布，一次资源缺失就能让整栋楼消失。</p>
+
+<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>收到构建返回
+├─ 场景、列或代次已变 → 释放返回值，保留当前对象
+├─ 当前任务失败       → 保留旧结果，登记重试
+└─ 当前任务成功
+   ├─ 两套范围均空    → 清近景、远景和投影，移出场景
+   └─ 至少一套非空    → 整体替换两套范围，空掉的层自然退出
+</code></pre></div></div>
+
+<p>下面是一种交付设计。<code class="language-plaintext highlighter-rouge">Column</code> 只由主线程读写。每次编辑或邻区依赖变化都推进 <code class="language-plaintext highlighter-rouge">requested</code>。后台只拿 <code class="language-plaintext highlighter-rouge">Job</code> 和输入快照，完成后把整套近景、远景结果送回主线程。空指针表示失败，非空对象即使里面没有一条范围也表示成功。</p>
+
+<div class="language-cpp highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="k">struct</span> <span class="nc">Product</span> <span class="p">{</span> <span class="n">Mesh</span> <span class="n">close</span><span class="p">,</span> <span class="n">distant</span><span class="p">;</span> <span class="p">};</span>
+<span class="k">using</span> <span class="n">Ready</span> <span class="o">=</span> <span class="n">std</span><span class="o">::</span><span class="n">shared_ptr</span><span class="o">&lt;</span><span class="k">const</span> <span class="n">Product</span><span class="o">&gt;</span><span class="p">;</span>
+<span class="k">struct</span> <span class="nc">Job</span> <span class="p">{</span> <span class="n">Version</span> <span class="n">scene</span><span class="p">,</span> <span class="n">revision</span><span class="p">;</span> <span class="p">};</span>
+<span class="k">struct</span> <span class="nc">Column</span> <span class="p">{</span>
+    <span class="n">Version</span> <span class="n">scene</span> <span class="o">=</span> <span class="mi">1</span><span class="p">,</span> <span class="n">requested</span> <span class="o">=</span> <span class="mi">0</span><span class="p">,</span> <span class="n">installed</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+    <span class="kt">bool</span> <span class="n">wanted</span> <span class="o">=</span> <span class="nb">true</span><span class="p">,</span> <span class="n">retry</span> <span class="o">=</span> <span class="nb">false</span><span class="p">;</span>
+    <span class="n">Ready</span> <span class="n">active</span><span class="p">;</span>
+    <span class="n">Job</span> <span class="n">request</span><span class="p">()</span> <span class="p">{</span>
+        <span class="n">check</span><span class="p">(</span><span class="n">wanted</span><span class="p">,</span> <span class="s">"retired column"</span><span class="p">);</span>
+        <span class="n">retry</span> <span class="o">=</span> <span class="nb">false</span><span class="p">;</span>
+        <span class="k">return</span> <span class="p">{</span><span class="n">scene</span><span class="p">,</span> <span class="o">++</span><span class="n">requested</span><span class="p">};</span>
+    <span class="p">}</span>
+    <span class="kt">bool</span> <span class="nf">deliver</span><span class="p">(</span><span class="n">Job</span> <span class="n">j</span><span class="p">,</span> <span class="n">Ready</span> <span class="n">next</span><span class="p">)</span> <span class="p">{</span>
+        <span class="k">if</span> <span class="p">(</span><span class="o">!</span><span class="n">wanted</span> <span class="o">||</span> <span class="n">j</span><span class="p">.</span><span class="n">scene</span> <span class="o">!=</span> <span class="n">scene</span> <span class="o">||</span> <span class="n">j</span><span class="p">.</span><span class="n">revision</span> <span class="o">!=</span> <span class="n">requested</span> <span class="o">||</span>
+            <span class="n">j</span><span class="p">.</span><span class="n">revision</span> <span class="o">&lt;=</span> <span class="n">installed</span><span class="p">)</span> <span class="k">return</span> <span class="nb">false</span><span class="p">;</span>
+        <span class="k">if</span> <span class="p">(</span><span class="o">!</span><span class="n">next</span><span class="p">)</span> <span class="p">{</span> <span class="n">retry</span> <span class="o">=</span> <span class="nb">true</span><span class="p">;</span> <span class="k">return</span> <span class="nb">false</span><span class="p">;</span> <span class="p">}</span>
+        <span class="k">if</span> <span class="p">(</span><span class="n">next</span><span class="o">-&gt;</span><span class="n">close</span><span class="p">.</span><span class="n">empty</span><span class="p">()</span> <span class="o">&amp;&amp;</span> <span class="n">next</span><span class="o">-&gt;</span><span class="n">distant</span><span class="p">.</span><span class="n">empty</span><span class="p">())</span> <span class="n">active</span><span class="p">.</span><span class="n">reset</span><span class="p">();</span>
+        <span class="k">else</span> <span class="n">active</span> <span class="o">=</span> <span class="n">std</span><span class="o">::</span><span class="n">move</span><span class="p">(</span><span class="n">next</span><span class="p">);</span>
+        <span class="n">installed</span> <span class="o">=</span> <span class="n">j</span><span class="p">.</span><span class="n">revision</span><span class="p">;</span>
+        <span class="n">retry</span> <span class="o">=</span> <span class="nb">false</span><span class="p">;</span>
+        <span class="k">return</span> <span class="nb">true</span><span class="p">;</span>
+    <span class="p">}</span>
+    <span class="kt">void</span> <span class="nf">unload</span><span class="p">()</span> <span class="p">{</span>
+        <span class="o">++</span><span class="n">scene</span><span class="p">;</span>
+        <span class="n">wanted</span> <span class="o">=</span> <span class="n">retry</span> <span class="o">=</span> <span class="nb">false</span><span class="p">;</span>
+        <span class="n">requested</span> <span class="o">=</span> <span class="n">installed</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+        <span class="n">active</span><span class="p">.</span><span class="n">reset</span><span class="p">();</span>
+    <span class="p">}</span>
+<span class="p">};</span>
+
+<span class="n">Ready</span> <span class="nf">build</span><span class="p">(</span><span class="kt">bool</span> <span class="n">downstairs</span><span class="p">,</span> <span class="kt">bool</span> <span class="n">upstairs</span><span class="p">)</span> <span class="p">{</span>
+    <span class="n">Product</span> <span class="n">next</span><span class="p">;</span>
+    <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">layer</span> <span class="o">:</span> <span class="p">{</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">})</span> <span class="p">{</span>
+        <span class="k">if</span> <span class="p">(</span><span class="o">!</span><span class="p">(</span><span class="n">layer</span> <span class="o">==</span> <span class="mi">0</span> <span class="o">?</span> <span class="n">downstairs</span> <span class="o">:</span> <span class="n">upstairs</span><span class="p">))</span> <span class="k">continue</span><span class="p">;</span>
+        <span class="k">const</span> <span class="k">auto</span> <span class="n">face</span> <span class="o">=</span> <span class="n">quad</span><span class="p">(</span><span class="mf">16.0f</span> <span class="o">*</span> <span class="n">layer</span><span class="p">);</span>
+        <span class="n">append</span><span class="p">(</span><span class="n">next</span><span class="p">.</span><span class="n">close</span><span class="p">,</span> <span class="n">layer</span><span class="p">,</span> <span class="n">Material</span><span class="p">{},</span> <span class="n">face</span><span class="p">);</span>
+        <span class="n">append</span><span class="p">(</span><span class="n">next</span><span class="p">.</span><span class="n">distant</span><span class="p">,</span> <span class="n">layer</span><span class="p">,</span> <span class="n">Material</span><span class="p">{},</span> <span class="n">face</span><span class="p">);</span>
+    <span class="p">}</span>
+    <span class="k">return</span> <span class="n">std</span><span class="o">::</span><span class="n">make_shared</span><span class="o">&lt;</span><span class="k">const</span> <span class="n">Product</span><span class="o">&gt;</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">move</span><span class="p">(</span><span class="n">next</span><span class="p">));</span>
+<span class="p">}</span>
+</code></pre></div></div>
+
+<p>每个任务交回发起它的列，列坐标由外层路由，<code class="language-plaintext highlighter-rouge">scene</code> 在槽位重用时必须递增。实验两套网格使用相同的四边形，方便制造只清了一套的反例。<code class="language-plaintext highlighter-rouge">build</code> 只为有几何的层创建分组，故两张表都空时可以直接移出场景。若引擎长期保留空的子网格对象，改用本轮<strong>范围总数</strong>判断。只重建远景时，还需继承未改动的近景，或让两套产物独立提交。</p>
+
+<p>把这一步接入 GPU 前，先准备新缓冲和所有图元，上传失败就连同暂存资源一起回收，成功才切换活动引用。已录制的绘制命令可能仍在引用旧缓冲，需要等相应 GPU 栅栏完成后再回收。给 CPU 对象加引用只解决 CPU 端寿命问题。</p>
+
+<h3 id="53-近景远景与阴影">5.3 近景、远景与阴影</h3>
+
+<p>参考上传路径在更新时统计范围。没有范围时，清图元并从场景移走对象。有范围时，保留可复用的场景对象，先清旧图元，再用共享数据和本轮范围重建。空层有无旧网格要同时查询普通与远景两套渲染器。</p>
 
 <table>
   <thead>
     <tr>
-      <th>当前层和旧数据</th>
-      <th>这一轮需要做什么</th>
-      <th>验收时看什么</th>
+      <th>操作</th>
+      <th>应出现的变化</th>
+      <th>若出现残留，先查哪里</th>
     </tr>
   </thead>
   <tbody>
     <tr>
-      <td>空层，无旧网格</td>
-      <td>可以跳过</td>
-      <td>首次进入空中没有多余图元</td>
+      <td>首次进入空层</td>
+      <td>无旧数据可直接跳过</td>
+      <td>是否错误创建空图元</td>
     </tr>
     <tr>
-      <td>空层，普通或 LOD 仍有旧网格</td>
-      <td>保留清理机会</td>
-      <td>拆掉最后一砖后，近处和远处都看不到旧墙</td>
+      <td>只拆空楼上</td>
+      <td>楼下仍显示，楼上不再投影</td>
+      <td>楼上是否被跳过清理、旧范围是否还在</td>
     </tr>
     <tr>
-      <td>楼上空、楼下仍有范围</td>
-      <td>清掉旧图元，按新范围重新组织</td>
-      <td>楼下保持可见，楼上不再投影</td>
+      <td>拆空整列再拉远镜头</td>
+      <td>两套图元和场景代理都移除</td>
+      <td>远景是否只更新了可见标记</td>
     </tr>
     <tr>
-      <td>整列没有绘制范围</td>
-      <td>清空图元并移出场景</td>
-      <td>看不见悬空的墙或阴影</td>
+      <td>同一盏灯改成骨骼挂件</td>
+      <td>新独立对象随骨骼移动，旧静态灯退出</td>
+      <td>只比较模型名会错过资格变化</td>
     </tr>
   </tbody>
 </table>
 
-<p><code class="language-plaintext highlighter-rouge">MiniBlock/Rendering/SectionMeshRenderer.cpp:436 UploadMeshByChunk</code> 在当前渲染器有更新时检查范围总数。为零就调用 <code class="language-plaintext highlighter-rouge">CleanRenderObjectsPrimitive(true)</code>，否则先用 <code class="language-plaintext highlighter-rouge">false</code> 清图元，再用本次范围重建。传入 <code class="language-plaintext highlighter-rouge">true</code> 时，还会把对象从场景移走。</p>
+<p>切换挂点，要同时比较模型和前后两次静态资格。新快照排除该灯后再让所在列重建。若出现两盏灯，先查静态快照和旧范围是否已替换。若一盏都没有，先查独立对象的加载和挂点绑定。需要无缝过渡时，等新路径就绪再在同一帧切换可见性。</p>
 
-<p>再做一次反向测试。恢复楼上和长灯 B，让 B 从固定挂件改为跟随骨骼的装饰，模型文件名保持不变。<code class="language-plaintext highlighter-rouge">ContainerComponentModelPart.cpp:922 AddPart</code> 同时比较模型和前后两次合批资格。资格改变也会清理旧模型、重新选择加载路径并更新静态快照。<code class="language-plaintext highlighter-rouge">container_mod.cpp:118 MarkChunkDirty</code> 再通知区块和渲染器，使之前的静态灯在重建时消失。</p>
+<h2 id="6-合批代价与剔除策略">6. 合批代价与剔除策略</h2>
 
-<p>若灯摆起来了，墙上还多留一盏，先查新快照是否已排除 B，再查包含旧灯的层是否上传过新范围。若灯彻底消失，则先确认新的独立对象是否完成加载与绑定。两个现象在同一处切换发生，检查顺序恰好相反。</p>
+<h3 id="61-屏幕尺寸的合并规则">6.1 屏幕尺寸的合并规则</h3>
 
-<h2 id="6-合批收益怎样随视距和编辑频率变化">6. 合批收益怎样随视距和编辑频率变化</h2>
-
-<p>合并之前，墙、灯和木牌可以各自决定是否绘制。合并之后，一条绘制范围覆盖的东西更多了。减少场景遍历和提交的同时，也会改变远处要画多少几何，以及一次编辑需要重做多少工作。</p>
-
-<h3 id="61-miniblock2-怎样合并屏幕尺寸剔除条件">6.1 MiniBlock2 怎样合并屏幕尺寸剔除条件</h3>
-
-<p>下面只看 <code class="language-plaintext highlighter-rouge">MiniBlock2</code> 的可打包材质路径。用上面的木牌 A 和灯身 B 做个独立推演。假设木牌允许按屏幕尺寸剔除，灯身要求保留。两件几何已经通过材质匹配，本例只讨论屏幕尺寸这一条规则，视锥、遮挡等条件仍然有效。</p>
-
-<p><code class="language-plaintext highlighter-rouge">MiniBlock2/Rendering/SectionMesh.cpp:947 GetOrCreateSubMesh</code> 找到匹配组时会调用 <code class="language-plaintext highlighter-rouge">MiniBlock2/Rendering/SectionMesh.cpp:111 MergeCullByScreenSize</code>。子网格先取创建材质的许可，再遇到任何不允许的成员，就关闭这一组的屏幕尺寸剔除。可以用布尔与来推演。</p>
+<p>单独考虑一种额外策略。木牌允许投影很小时跳过绘制，长灯要求远处仍可见。若两者已经合入同一范围，就不能只剔除木牌。把“允许按尺寸剔除”视为一个布尔值，组许可为所有成员许可的逻辑与。</p>
 
 <table>
   <thead>
     <tr>
-      <th>创建材质</th>
+      <th>先加入的材质</th>
       <th>后加入的材质</th>
-      <th>这一组允许按屏幕尺寸剔除吗</th>
+      <th>合并后的许可</th>
     </tr>
   </thead>
   <tbody>
@@ -532,45 +810,291 @@ I = 追加前的索引数
   </tbody>
 </table>
 
-<p>这项判断还要追到实际绘制。<code class="language-plaintext highlighter-rouge">MiniBlock2/Rendering/SectionMeshRenderer.cpp:202 OnBuildSectionMeshFinish</code> 把结果写入绘制范围，<code class="language-plaintext highlighter-rouge">MiniBlock2/Rendering/SectionSubMeshRenderObject.cpp:216 ExtractMeshPrimitives</code> 在对应标志开启时才做屏幕尺寸测试，没通过就跳过这条图元。</p>
+<p>参考的可打包路径创建组时继承首个材质的许可，匹配后只要遇到一个禁止项就关闭该组的尺寸剔除。形成绘制范围时复制当时的许可，提取图元时按此标记决定是否做屏幕尺寸测试。所核对路径传入的尺寸平方阈值为 0.1，具体换算依赖视图投影与包围体，不能直接当成 0.1 像素。视锥、遮挡和投影仍分别起作用。</p>
 
-<p>下一轮也要验证。<code class="language-plaintext highlighter-rouge">MiniBlock2/Rendering/SectionMesh.cpp:301 CleanUp</code> 从子网格保留的材质重新取得初始许可。若 A 创建组，B 后加入，移除 B 并清理重建后，A 可以恢复自己的策略。若 B 创建组，还要确认重建时是否复用了原来的材质。仅凭成员被移除，不能断言剔除必然恢复。</p>
+<p>时机也会改变结果。如果楼下的范围已经复制了许可，稍后楼上才加入禁止项，先前复制出去的值不会随布尔字段自动变化。可以在一列全部完成后统一解析策略。实验的 <code class="language-plaintext highlighter-rouge">draws</code> 在此时才读组许可，<code class="language-plaintext highlighter-rouge">belowSize</code> 表示给定范围已低于阈值，方便把距离计算排除在对照之外。</p>
 
-<p>这样就有了一个具体的性能取舍。A 和 B 一起出现时，保留 B 也会让部分小装饰继续参与绘制。若远景受 GPU 几何处理限制，提交次数减少仍不足以证明画面更快。</p>
+<p>第二轮重建再移除长灯。新建分组会从现有成员重新合并许可。复用分组时，如果清理逻辑从原始创建材质恢复初值，就要区分最初是木牌建组还是灯建组。灯先建组且创建材质仍被保留，木牌可能继续失去剔除机会。把加入顺序反过来做一次对照，就能看出是否有旧状态残留。</p>
 
-<h3 id="62-对照抓帧和重建耗时估算回本帧数">6.2 对照抓帧和重建耗时估算回本帧数</h3>
+<h3 id="62-编辑频率与回本帧数">6.2 编辑频率与回本帧数</h3>
 
-<p>准备同一份建筑存档、相机轨迹、设备、画质和视距。基线保留独立木牌和长灯，对照组把满足条件的部件并入地形。先确保灯钩、木牌、遮挡关系和阴影一致，再比较连续多帧的记录。</p>
+<p>合并木牌和长灯后，独立对象数量少了，远处需要绘制的几何可能更多，编辑时也多了快照和重建开销。固定设备、画质、相机路线和同一份建筑存档，先核对材质、遮挡与投影，再比较三组负载。</p>
 
 <table>
   <thead>
     <tr>
       <th>负载</th>
-      <th>同时记录</th>
-      <th>要回答的问题</th>
+      <th>采集项</th>
+      <th>用途</th>
     </tr>
   </thead>
   <tbody>
     <tr>
-      <td>静止观察两层楼，随后遮住楼上</td>
-      <td>独立对象数、各 Pass 绘制数、渲染线程耗时、GPU 时间</td>
-      <td>少了对象后，每帧真正省在哪里</td>
+      <td>静止看楼，再让楼上出视野</td>
+      <td>各 Pass 命令数、渲染线程耗时、GPU 时间</td>
+      <td>判断对象减少是否缩短关键路径</td>
     </tr>
     <tr>
-      <td>沿区块边界行走、拉远再折返</td>
-      <td>可见三角形、编译队列峰值、上传字节、首帧正确显示时间</td>
-      <td>剔除粒度和流送成本怎样变化</td>
+      <td>沿区块边界移动，拉远再折返</td>
+      <td>可见三角形、编译队列峰值、上传字节、首帧正确时间</td>
+      <td>检查剔除与流送代价</td>
     </tr>
     <tr>
-      <td>连续拆建，反复切换灯的挂点</td>
-      <td>唯一脏段数、编译层数、快照复制量、编辑到可见延迟的第 95 百分位</td>
-      <td>高频编辑能否抵消稳定画面的收益</td>
+      <td>连续拆建并切换灯的挂点</td>
+      <td>唯一脏段、参与构建的层、快照字节、编辑到显示的第 95 百分位延迟</td>
+      <td>检查高频修改引入的峰值</td>
     </tr>
   </tbody>
 </table>
 
-<p>先找出限制帧时间的线程。假设在同一条渲染线程上，稳定画面每帧节省 <code class="language-plaintext highlighter-rouge">0.10 ms</code>，一次编辑额外花费 <code class="language-plaintext highlighter-rouge">2 ms</code>，则两次编辑之间维持 <code class="language-plaintext highlighter-rouge">N</code> 帧的净节省为 <code class="language-plaintext highlighter-rouge">N × 0.10 − 2</code> 毫秒。维持 10 帧多花 1 毫秒，20 帧打平，60 帧省下 4 毫秒。这里没有把后台工作和 GPU 时间相加，它们可以和渲染线程重叠。数字用于说明计算方式，设备上的实际收益仍需采集。</p>
+<p>设在同一条瓶颈线程上，稳定画面每帧节省 s 毫秒，一次编辑额外耗时 e 毫秒。两次编辑之间经过 N 帧，净节省为 <code class="language-plaintext highlighter-rouge">N × s − e</code>。只有 s 为正才有回本帧数。取一组假设值 <code class="language-plaintext highlighter-rouge">s = 0.10 ms</code>、<code class="language-plaintext highlighter-rouge">e = 2 ms</code>，10 帧多花 1 ms，20 帧打平，60 帧省 4 ms。</p>
 
-<p>回到最初的两次绘制。先在抓帧里确认两层绑定同一份几何缓冲，楼上的索引从第 12 字节开始。再遮住楼上，检查主视图能否跳过它。最后拆空楼上，检查旧阴影是否消失、楼下是否保留。三次观察分别用来验证<strong>几何共享、独立剔除和旧数据回收</strong>。只看 Draw Call 总数，分不清这三件事。</p>
+<p>后台编译和 GPU 可能与这条线程重叠，不能把三条时间线直接相加。若提交变少却仍受 GPU 限制，按视距对照三角形和像素覆盖。若平均耗时下降却经常在挂点切换时卡顿，优先缩小重建单位，或保留经常变化的挂件独立绘制。</p>
 
-<p>若两边的玩家看到的墙本身就不一样，可以回到<a href="/2026/12/16/block-world-architecture/">方块大世界的整体架构</a>，从方块状态与区块版本查起。</p>
+<h2 id="7-双层楼实验与抓帧排障">7. 双层楼实验与抓帧排障</h2>
+
+<h3 id="71-缓冲与重建回归">7.1 缓冲与重建回归</h3>
+
+<p>先在 CPU 上直接读索引。验证窗沿时，B 的左边界作为本列的局部 X 原点。再构造容量恰好溢出的输入、跨材质追加、三条动画范围、灯钩单独关闭和楼上拆空。最后让早一轮的整栋楼在拆除结果之后返回。</p>
+
+<div class="language-cpp highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="kt">void</span> <span class="nf">checkBuffers</span><span class="p">()</span> <span class="p">{</span>
+    <span class="n">Material</span> <span class="n">wall</span><span class="p">;</span>
+    <span class="n">Mesh</span> <span class="n">m</span><span class="p">;</span>
+    <span class="n">append</span><span class="p">(</span><span class="n">m</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="n">wall</span><span class="p">,</span> <span class="n">quad</span><span class="p">(</span><span class="mi">0</span><span class="p">));</span>
+    <span class="n">append</span><span class="p">(</span><span class="n">m</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="n">wall</span><span class="p">,</span> <span class="n">quad</span><span class="p">(</span><span class="mi">16</span><span class="p">));</span>
+    <span class="k">const</span> <span class="k">auto</span><span class="o">&amp;</span> <span class="n">page</span> <span class="o">=</span> <span class="n">m</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">wall</span><span class="p">.</span><span class="n">key</span><span class="p">()).</span><span class="n">pages</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="mi">0</span><span class="p">);</span>
+    <span class="k">const</span> <span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">Index</span><span class="o">&gt;</span> <span class="n">expected</span> <span class="o">=</span> <span class="p">{</span><span class="mi">0</span><span class="p">,</span><span class="mi">1</span><span class="p">,</span><span class="mi">2</span><span class="p">,</span><span class="mi">0</span><span class="p">,</span><span class="mi">2</span><span class="p">,</span><span class="mi">3</span><span class="p">,</span><span class="mi">4</span><span class="p">,</span><span class="mi">5</span><span class="p">,</span><span class="mi">6</span><span class="p">,</span><span class="mi">4</span><span class="p">,</span><span class="mi">6</span><span class="p">,</span><span class="mi">7</span><span class="p">};</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">m</span><span class="p">.</span><span class="n">size</span><span class="p">()</span> <span class="o">==</span> <span class="mi">1</span> <span class="o">&amp;&amp;</span> <span class="n">page</span><span class="p">.</span><span class="n">data</span><span class="p">.</span><span class="n">vertices</span><span class="p">.</span><span class="n">size</span><span class="p">()</span> <span class="o">==</span> <span class="mi">8</span> <span class="o">&amp;&amp;</span>
+          <span class="n">page</span><span class="p">.</span><span class="n">data</span><span class="p">.</span><span class="n">indices</span> <span class="o">==</span> <span class="n">expected</span> <span class="o">&amp;&amp;</span> <span class="n">page</span><span class="p">.</span><span class="n">ranges</span><span class="p">.</span><span class="n">size</span><span class="p">()</span> <span class="o">==</span> <span class="mi">2</span><span class="p">,</span> <span class="s">"shared"</span><span class="p">);</span>
+    <span class="k">auto</span> <span class="n">upper</span> <span class="o">=</span> <span class="n">draws</span><span class="p">(</span><span class="n">m</span><span class="p">,</span> <span class="mi">16</span><span class="p">,</span> <span class="mi">17</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">upper</span><span class="p">.</span><span class="n">size</span><span class="p">()</span> <span class="o">==</span> <span class="mi">1</span> <span class="o">&amp;&amp;</span> <span class="n">upper</span><span class="p">[</span><span class="mi">0</span><span class="p">].</span><span class="n">section</span> <span class="o">==</span> <span class="mi">1</span> <span class="o">&amp;&amp;</span>
+          <span class="n">upper</span><span class="p">[</span><span class="mi">0</span><span class="p">].</span><span class="n">firstIndex</span> <span class="o">==</span> <span class="mi">6</span> <span class="o">&amp;&amp;</span> <span class="n">upper</span><span class="p">[</span><span class="mi">0</span><span class="p">].</span><span class="n">byteOffset</span> <span class="o">==</span> <span class="mi">12</span> <span class="o">&amp;&amp;</span>
+          <span class="n">upper</span><span class="p">[</span><span class="mi">0</span><span class="p">].</span><span class="n">count</span> <span class="o">==</span> <span class="mi">6</span> <span class="o">&amp;&amp;</span> <span class="n">upper</span><span class="p">[</span><span class="mi">0</span><span class="p">].</span><span class="n">page</span> <span class="o">==</span> <span class="mi">0</span><span class="p">,</span> <span class="s">"offset"</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">draws</span><span class="p">(</span><span class="n">m</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">).</span><span class="n">size</span><span class="p">()</span> <span class="o">==</span> <span class="mi">1</span> <span class="o">&amp;&amp;</span> <span class="n">draws</span><span class="p">(</span><span class="n">m</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">17</span><span class="p">).</span><span class="n">size</span><span class="p">()</span> <span class="o">==</span> <span class="mi">2</span><span class="p">,</span> <span class="s">"cull"</span><span class="p">);</span>
+    <span class="n">std</span><span class="o">::</span><span class="n">cout</span> <span class="o">&lt;&lt;</span> <span class="s">"upper: first=6 byte=12 count=6 vertices=4..7</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+
+    <span class="n">Mesh</span> <span class="n">edge</span><span class="p">;</span>
+    <span class="n">emitSill</span><span class="p">(</span><span class="n">edge</span><span class="p">,</span> <span class="nb">true</span><span class="p">,</span> <span class="nb">true</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">edge</span><span class="p">.</span><span class="n">empty</span><span class="p">(),</span> <span class="s">"hidden face"</span><span class="p">);</span>
+    <span class="n">emitSill</span><span class="p">(</span><span class="n">edge</span><span class="p">,</span> <span class="nb">false</span><span class="p">,</span> <span class="nb">true</span><span class="p">);</span>
+    <span class="k">const</span> <span class="k">auto</span><span class="o">&amp;</span> <span class="n">sill</span> <span class="o">=</span> <span class="n">edge</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">wall</span><span class="p">.</span><span class="n">key</span><span class="p">()).</span><span class="n">pages</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="mi">0</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">draws</span><span class="p">(</span><span class="n">edge</span><span class="p">,</span> <span class="mi">8</span><span class="p">,</span> <span class="mi">9</span><span class="p">).</span><span class="n">size</span><span class="p">()</span> <span class="o">==</span> <span class="mi">1</span> <span class="o">&amp;&amp;</span> <span class="n">sill</span><span class="p">.</span><span class="n">data</span><span class="p">.</span><span class="n">indices</span><span class="p">.</span><span class="n">size</span><span class="p">()</span> <span class="o">==</span> <span class="mi">6</span> <span class="o">&amp;&amp;</span>
+          <span class="n">sill</span><span class="p">.</span><span class="n">data</span><span class="p">.</span><span class="n">vertices</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="mi">0</span><span class="p">).</span><span class="n">n</span><span class="p">.</span><span class="n">x</span> <span class="o">==</span> <span class="o">-</span><span class="mi">1</span> <span class="o">&amp;&amp;</span> <span class="n">sill</span><span class="p">.</span><span class="n">ranges</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="mi">0</span><span class="p">).</span><span class="n">bounds</span><span class="p">.</span><span class="n">hi</span><span class="p">.</span><span class="n">x</span> <span class="o">==</span> <span class="mi">0</span><span class="p">,</span>
+          <span class="s">"missing neighbor face"</span><span class="p">);</span>
+
+    <span class="n">Geometry</span> <span class="n">bad</span> <span class="o">=</span> <span class="n">quad</span><span class="p">(</span><span class="mi">0</span><span class="p">);</span>
+    <span class="n">bad</span><span class="p">.</span><span class="n">indices</span><span class="p">[</span><span class="mi">5</span><span class="p">]</span> <span class="o">=</span> <span class="mi">4</span><span class="p">;</span>
+    <span class="kt">bool</span> <span class="n">rejected</span> <span class="o">=</span> <span class="nb">false</span><span class="p">;</span>
+    <span class="k">try</span> <span class="p">{</span> <span class="n">append</span><span class="p">(</span><span class="n">m</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="n">wall</span><span class="p">,</span> <span class="n">bad</span><span class="p">);</span> <span class="p">}</span>
+    <span class="k">catch</span> <span class="p">(</span><span class="k">const</span> <span class="n">std</span><span class="o">::</span><span class="n">runtime_error</span><span class="o">&amp;</span><span class="p">)</span> <span class="p">{</span> <span class="n">rejected</span> <span class="o">=</span> <span class="nb">true</span><span class="p">;</span> <span class="p">}</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">rejected</span> <span class="o">&amp;&amp;</span> <span class="n">page</span><span class="p">.</span><span class="n">data</span><span class="p">.</span><span class="n">indices</span> <span class="o">==</span> <span class="n">expected</span><span class="p">,</span> <span class="s">"partial append"</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">fits</span><span class="p">(</span><span class="mi">65531</span><span class="p">,</span> <span class="mi">4</span><span class="p">)</span> <span class="o">&amp;&amp;</span> <span class="o">!</span><span class="n">fits</span><span class="p">(</span><span class="mi">65532</span><span class="p">,</span> <span class="mi">4</span><span class="p">)</span> <span class="o">&amp;&amp;</span> <span class="o">!</span><span class="n">fits</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">65536</span><span class="p">),</span> <span class="s">"capacity"</span><span class="p">);</span>
+    <span class="n">Mesh</span> <span class="n">full</span><span class="p">;</span>
+    <span class="n">Geometry</span> <span class="n">large</span> <span class="o">=</span> <span class="n">quad</span><span class="p">(</span><span class="mi">0</span><span class="p">);</span>
+    <span class="n">large</span><span class="p">.</span><span class="n">vertices</span><span class="p">.</span><span class="n">resize</span><span class="p">(</span><span class="mi">65532</span><span class="p">,</span> <span class="n">large</span><span class="p">.</span><span class="n">vertices</span><span class="p">.</span><span class="n">front</span><span class="p">());</span>
+    <span class="n">append</span><span class="p">(</span><span class="n">full</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="n">wall</span><span class="p">,</span> <span class="n">large</span><span class="p">);</span>
+    <span class="n">append</span><span class="p">(</span><span class="n">full</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="n">wall</span><span class="p">,</span> <span class="n">quad</span><span class="p">(</span><span class="mi">1</span><span class="p">));</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">full</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">wall</span><span class="p">.</span><span class="n">key</span><span class="p">()).</span><span class="n">pages</span><span class="p">.</span><span class="n">size</span><span class="p">()</span> <span class="o">==</span> <span class="mi">2</span> <span class="o">&amp;&amp;</span>
+          <span class="n">draws</span><span class="p">(</span><span class="n">full</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">2</span><span class="p">).</span><span class="n">at</span><span class="p">(</span><span class="mi">1</span><span class="p">).</span><span class="n">firstIndex</span> <span class="o">==</span> <span class="mi">0</span><span class="p">,</span> <span class="s">"new page"</span><span class="p">);</span>
+
+    <span class="n">Mesh</span> <span class="n">mixed</span><span class="p">;</span>
+    <span class="n">Material</span> <span class="n">other</span> <span class="o">=</span> <span class="n">wall</span><span class="p">;</span>
+    <span class="n">other</span><span class="p">.</span><span class="n">shadow</span> <span class="o">=</span> <span class="nb">false</span><span class="p">;</span>
+    <span class="n">append</span><span class="p">(</span><span class="n">mixed</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="n">wall</span><span class="p">,</span> <span class="n">quad</span><span class="p">(</span><span class="mi">0</span><span class="p">));</span>
+    <span class="n">append</span><span class="p">(</span><span class="n">mixed</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="n">other</span><span class="p">,</span> <span class="n">quad</span><span class="p">(</span><span class="mi">2</span><span class="p">));</span>
+    <span class="n">append</span><span class="p">(</span><span class="n">mixed</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="n">wall</span><span class="p">,</span> <span class="n">quad</span><span class="p">(</span><span class="mi">4</span><span class="p">));</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">mixed</span><span class="p">.</span><span class="n">size</span><span class="p">()</span> <span class="o">==</span> <span class="mi">2</span> <span class="o">&amp;&amp;</span> <span class="n">draws</span><span class="p">(</span><span class="n">mixed</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">5</span><span class="p">,</span> <span class="nb">true</span><span class="p">).</span><span class="n">size</span><span class="p">()</span> <span class="o">==</span> <span class="mi">1</span> <span class="o">&amp;&amp;</span>
+          <span class="n">mixed</span><span class="p">.</span><span class="n">at</span><span class="p">(</span><span class="n">wall</span><span class="p">.</span><span class="n">key</span><span class="p">()).</span><span class="n">pages</span><span class="p">[</span><span class="mi">0</span><span class="p">].</span><span class="n">ranges</span><span class="p">[</span><span class="mi">0</span><span class="p">].</span><span class="n">count</span> <span class="o">==</span> <span class="mi">12</span><span class="p">,</span> <span class="s">"shadow groups"</span><span class="p">);</span>
+    <span class="n">Material</span> <span class="n">grass</span><span class="p">;</span>
+    <span class="n">grass</span><span class="p">.</span><span class="n">custom</span> <span class="o">=</span> <span class="nb">true</span><span class="p">;</span>
+    <span class="n">Mesh</span> <span class="n">wind</span><span class="p">;</span>
+    <span class="n">append</span><span class="p">(</span><span class="n">wind</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="n">grass</span><span class="p">,</span> <span class="n">quad</span><span class="p">(</span><span class="mi">0</span><span class="p">),</span> <span class="mi">10</span><span class="p">);</span>
+    <span class="n">append</span><span class="p">(</span><span class="n">wind</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="n">grass</span><span class="p">,</span> <span class="n">quad</span><span class="p">(</span><span class="mi">1</span><span class="p">),</span> <span class="mi">20</span><span class="p">);</span>
+    <span class="n">append</span><span class="p">(</span><span class="n">wind</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="n">grass</span><span class="p">,</span> <span class="n">quad</span><span class="p">(</span><span class="mi">16</span><span class="p">),</span> <span class="mi">30</span><span class="p">);</span>
+    <span class="k">auto</span> <span class="n">low</span> <span class="o">=</span> <span class="n">draws</span><span class="p">(</span><span class="n">wind</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">2</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">low</span><span class="p">.</span><span class="n">size</span><span class="p">()</span> <span class="o">==</span> <span class="mi">2</span> <span class="o">&amp;&amp;</span> <span class="n">low</span><span class="p">[</span><span class="mi">0</span><span class="p">].</span><span class="n">phase</span> <span class="o">==</span> <span class="mi">10</span> <span class="o">&amp;&amp;</span> <span class="n">low</span><span class="p">[</span><span class="mi">1</span><span class="p">].</span><span class="n">phase</span> <span class="o">==</span> <span class="mi">20</span> <span class="o">&amp;&amp;</span>
+          <span class="n">draws</span><span class="p">(</span><span class="n">wind</span><span class="p">,</span> <span class="mi">16</span><span class="p">,</span> <span class="mi">17</span><span class="p">).</span><span class="n">at</span><span class="p">(</span><span class="mi">0</span><span class="p">).</span><span class="n">phase</span> <span class="o">==</span> <span class="mi">30</span><span class="p">,</span> <span class="s">"phase"</span><span class="p">);</span>
+<span class="p">}</span>
+
+<span class="kt">void</span> <span class="nf">checkLamp</span><span class="p">()</span> <span class="p">{</span>
+    <span class="n">Material</span> <span class="n">body</span><span class="p">,</span> <span class="n">hook</span><span class="p">;</span>
+    <span class="n">hook</span><span class="p">.</span><span class="n">pipeline</span> <span class="o">=</span> <span class="mi">2</span><span class="p">;</span>
+    <span class="n">Model</span> <span class="n">pieces</span> <span class="o">=</span> <span class="p">{</span> <span class="p">{</span><span class="n">body</span><span class="p">,</span> <span class="n">quad</span><span class="p">(</span><span class="mi">0</span><span class="p">)},</span> <span class="p">{</span><span class="n">hook</span><span class="p">,</span> <span class="n">quad</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">)}</span> <span class="p">};</span>
+    <span class="n">Part</span> <span class="n">lamp</span><span class="p">;</span>
+    <span class="n">lamp</span><span class="p">.</span><span class="n">model</span> <span class="o">=</span> <span class="n">std</span><span class="o">::</span><span class="n">make_shared</span><span class="o">&lt;</span><span class="k">const</span> <span class="n">Model</span><span class="o">&gt;</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">move</span><span class="p">(</span><span class="n">pieces</span><span class="p">));</span>
+    <span class="n">lamp</span><span class="p">.</span><span class="n">mask</span> <span class="o">=</span> <span class="mi">3</span><span class="p">;</span>
+    <span class="n">lamp</span><span class="p">.</span><span class="n">offset</span> <span class="o">=</span> <span class="p">{</span><span class="mi">0</span><span class="p">,</span> <span class="mf">0.75f</span><span class="p">,</span> <span class="mi">0</span><span class="p">};</span>
+    <span class="n">lamp</span><span class="p">.</span><span class="n">scale</span> <span class="o">=</span> <span class="p">{</span><span class="mi">2</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">1</span><span class="p">};</span>
+    <span class="n">Vertex</span> <span class="n">center</span><span class="p">{</span> <span class="p">{</span><span class="mf">0.5f</span><span class="p">,</span> <span class="mf">0.5f</span><span class="p">,</span> <span class="mf">0.5f</span><span class="p">},</span> <span class="p">{</span><span class="mi">1</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">0</span><span class="p">},</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">};</span>
+    <span class="n">Vertex</span> <span class="n">v</span> <span class="o">=</span> <span class="n">transform</span><span class="p">(</span><span class="n">center</span><span class="p">,</span> <span class="n">lamp</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">v</span><span class="p">.</span><span class="n">p</span><span class="p">.</span><span class="n">x</span> <span class="o">==</span> <span class="mf">0.5f</span> <span class="o">&amp;&amp;</span> <span class="n">v</span><span class="p">.</span><span class="n">p</span><span class="p">.</span><span class="n">y</span> <span class="o">==</span> <span class="mf">0.75f</span> <span class="o">&amp;&amp;</span> <span class="n">v</span><span class="p">.</span><span class="n">p</span><span class="p">.</span><span class="n">z</span> <span class="o">==</span> <span class="mf">0.5f</span> <span class="o">&amp;&amp;</span>
+          <span class="n">std</span><span class="o">::</span><span class="n">abs</span><span class="p">(</span><span class="mi">2</span> <span class="o">*</span> <span class="n">v</span><span class="p">.</span><span class="n">n</span><span class="p">.</span><span class="n">x</span> <span class="o">-</span> <span class="n">v</span><span class="p">.</span><span class="n">n</span><span class="p">.</span><span class="n">y</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mf">0.00001f</span><span class="p">,</span> <span class="s">"pivot or normal"</span><span class="p">);</span>
+    <span class="n">Part</span> <span class="n">turned</span> <span class="o">=</span> <span class="n">lamp</span><span class="p">;</span>
+    <span class="n">turned</span><span class="p">.</span><span class="n">offset</span><span class="p">.</span><span class="n">x</span> <span class="o">=</span> <span class="mf">0.25f</span><span class="p">;</span>
+    <span class="n">turned</span><span class="p">.</span><span class="n">blockYaw</span> <span class="o">=</span> <span class="mf">1.57079633f</span><span class="p">;</span>
+    <span class="n">Vertex</span> <span class="n">rotated</span> <span class="o">=</span> <span class="n">transform</span><span class="p">(</span><span class="n">center</span><span class="p">,</span> <span class="n">turned</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">abs</span><span class="p">(</span><span class="n">rotated</span><span class="p">.</span><span class="n">p</span><span class="p">.</span><span class="n">x</span> <span class="o">-</span> <span class="mf">0.5f</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mf">0.00001f</span> <span class="o">&amp;&amp;</span>
+          <span class="n">std</span><span class="o">::</span><span class="n">abs</span><span class="p">(</span><span class="n">rotated</span><span class="p">.</span><span class="n">p</span><span class="p">.</span><span class="n">z</span> <span class="o">-</span> <span class="mf">0.25f</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mf">0.00001f</span><span class="p">,</span> <span class="s">"rotated offset"</span><span class="p">);</span>
+    <span class="n">Parts</span> <span class="n">parts</span><span class="p">;</span>
+    <span class="n">parts</span><span class="p">.</span><span class="n">publish</span><span class="p">({</span><span class="n">lamp</span><span class="p">});</span>
+    <span class="k">auto</span> <span class="n">both</span> <span class="o">=</span> <span class="n">parts</span><span class="p">.</span><span class="n">capture</span><span class="p">();</span>
+    <span class="n">lamp</span><span class="p">.</span><span class="n">mask</span> <span class="o">=</span> <span class="mi">1</span><span class="p">;</span>
+    <span class="n">parts</span><span class="p">.</span><span class="n">publish</span><span class="p">({</span><span class="n">lamp</span><span class="p">});</span>
+    <span class="n">Mesh</span> <span class="n">two</span><span class="p">,</span> <span class="n">one</span><span class="p">;</span>
+    <span class="n">bake</span><span class="p">(</span><span class="n">two</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="n">both</span><span class="p">);</span>
+    <span class="n">bake</span><span class="p">(</span><span class="n">one</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="n">parts</span><span class="p">.</span><span class="n">capture</span><span class="p">());</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">two</span><span class="p">.</span><span class="n">size</span><span class="p">()</span> <span class="o">==</span> <span class="mi">2</span> <span class="o">&amp;&amp;</span> <span class="n">two</span><span class="p">.</span><span class="n">count</span><span class="p">(</span><span class="n">hook</span><span class="p">.</span><span class="n">key</span><span class="p">())</span> <span class="o">&amp;&amp;</span> <span class="n">one</span><span class="p">.</span><span class="n">size</span><span class="p">()</span> <span class="o">==</span> <span class="mi">1</span> <span class="o">&amp;&amp;</span>
+          <span class="n">one</span><span class="p">.</span><span class="n">count</span><span class="p">(</span><span class="n">body</span><span class="p">.</span><span class="n">key</span><span class="p">()),</span> <span class="s">"mask or material"</span><span class="p">);</span>
+    <span class="n">lamp</span><span class="p">.</span><span class="n">anchored</span> <span class="o">=</span> <span class="nb">true</span><span class="p">;</span>
+    <span class="n">parts</span><span class="p">.</span><span class="n">publish</span><span class="p">({</span><span class="n">lamp</span><span class="p">});</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">classify</span><span class="p">(</span><span class="n">lamp</span><span class="p">)</span> <span class="o">==</span> <span class="n">Route</span><span class="o">::</span><span class="n">Separate</span> <span class="o">&amp;&amp;</span> <span class="n">parts</span><span class="p">.</span><span class="n">capture</span><span class="p">().</span><span class="n">empty</span><span class="p">(),</span> <span class="s">"anchor"</span><span class="p">);</span>
+
+    <span class="n">Material</span> <span class="n">sign</span><span class="p">,</span> <span class="n">keep</span><span class="p">;</span>
+    <span class="n">keep</span><span class="p">.</span><span class="n">smallCull</span> <span class="o">=</span> <span class="nb">false</span><span class="p">;</span>
+    <span class="k">for</span> <span class="p">(</span><span class="kt">bool</span> <span class="n">signFirst</span> <span class="o">:</span> <span class="p">{</span><span class="nb">true</span><span class="p">,</span> <span class="nb">false</span><span class="p">})</span> <span class="p">{</span>
+        <span class="n">Mesh</span> <span class="n">group</span><span class="p">;</span>
+        <span class="n">append</span><span class="p">(</span><span class="n">group</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="n">signFirst</span> <span class="o">?</span> <span class="n">sign</span> <span class="o">:</span> <span class="n">keep</span><span class="p">,</span> <span class="n">quad</span><span class="p">(</span><span class="mi">0</span><span class="p">));</span>
+        <span class="n">append</span><span class="p">(</span><span class="n">group</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="n">signFirst</span> <span class="o">?</span> <span class="n">keep</span> <span class="o">:</span> <span class="n">sign</span><span class="p">,</span> <span class="n">quad</span><span class="p">(</span><span class="mi">1</span><span class="p">));</span>
+        <span class="n">check</span><span class="p">(</span><span class="n">draws</span><span class="p">(</span><span class="n">group</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="nb">false</span><span class="p">,</span> <span class="nb">true</span><span class="p">).</span><span class="n">size</span><span class="p">()</span> <span class="o">==</span> <span class="mi">1</span><span class="p">,</span> <span class="s">"small group"</span><span class="p">);</span>
+    <span class="p">}</span>
+    <span class="n">Mesh</span> <span class="n">alone</span><span class="p">;</span>
+    <span class="n">append</span><span class="p">(</span><span class="n">alone</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="n">sign</span><span class="p">,</span> <span class="n">quad</span><span class="p">(</span><span class="mi">0</span><span class="p">));</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">draws</span><span class="p">(</span><span class="n">alone</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="nb">false</span><span class="p">,</span> <span class="nb">true</span><span class="p">).</span><span class="n">empty</span><span class="p">(),</span> <span class="s">"reset policy"</span><span class="p">);</span>
+    <span class="n">std</span><span class="o">::</span><span class="n">cout</span> <span class="o">&lt;&lt;</span> <span class="s">"lamp: groups=2 -&gt; 1 -&gt; separate</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">void</span> <span class="nf">checkRebuild</span><span class="p">()</span> <span class="p">{</span>
+    <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">base</span> <span class="o">:</span> <span class="p">{</span><span class="mi">0</span><span class="p">,</span> <span class="o">-</span><span class="mi">16</span><span class="p">})</span> <span class="p">{</span>
+        <span class="k">auto</span> <span class="n">h</span> <span class="o">=</span> <span class="n">histogram</span><span class="p">(</span><span class="n">base</span><span class="p">);</span>
+        <span class="n">check</span><span class="p">(</span><span class="n">h</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">==</span> <span class="mi">2744</span> <span class="o">&amp;&amp;</span> <span class="n">h</span><span class="p">[</span><span class="mi">2</span><span class="p">]</span> <span class="o">==</span> <span class="mi">1176</span> <span class="o">&amp;&amp;</span> <span class="n">h</span><span class="p">[</span><span class="mi">4</span><span class="p">]</span> <span class="o">==</span> <span class="mi">168</span> <span class="o">&amp;&amp;</span> <span class="n">h</span><span class="p">[</span><span class="mi">8</span><span class="p">]</span> <span class="o">==</span> <span class="mi">8</span><span class="p">,</span>
+              <span class="s">"dirty histogram"</span><span class="p">);</span>
+    <span class="p">}</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">columns</span><span class="p">(</span><span class="n">dirty</span><span class="p">(</span><span class="mi">8</span><span class="p">,</span> <span class="mi">15</span><span class="p">,</span> <span class="mi">8</span><span class="p">))</span> <span class="o">==</span> <span class="mi">1</span> <span class="o">&amp;&amp;</span> <span class="n">columns</span><span class="p">(</span><span class="n">dirty</span><span class="p">(</span><span class="mi">15</span><span class="p">,</span> <span class="mi">8</span><span class="p">,</span> <span class="mi">8</span><span class="p">))</span> <span class="o">==</span> <span class="mi">2</span><span class="p">,</span>
+          <span class="s">"columns"</span><span class="p">);</span>
+    <span class="n">Column</span> <span class="n">c</span><span class="p">;</span>
+    <span class="k">auto</span> <span class="n">first</span> <span class="o">=</span> <span class="n">c</span><span class="p">.</span><span class="n">request</span><span class="p">();</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">c</span><span class="p">.</span><span class="n">deliver</span><span class="p">(</span><span class="n">first</span><span class="p">,</span> <span class="n">build</span><span class="p">(</span><span class="nb">true</span><span class="p">,</span> <span class="nb">true</span><span class="p">)),</span> <span class="s">"initial"</span><span class="p">);</span>
+    <span class="k">auto</span> <span class="n">old</span> <span class="o">=</span> <span class="n">c</span><span class="p">.</span><span class="n">request</span><span class="p">();</span>
+    <span class="k">auto</span> <span class="n">failed</span> <span class="o">=</span> <span class="n">c</span><span class="p">.</span><span class="n">request</span><span class="p">();</span>
+    <span class="n">check</span><span class="p">(</span><span class="o">!</span><span class="n">c</span><span class="p">.</span><span class="n">deliver</span><span class="p">(</span><span class="n">failed</span><span class="p">,</span> <span class="p">{})</span> <span class="o">&amp;&amp;</span> <span class="n">c</span><span class="p">.</span><span class="n">retry</span> <span class="o">&amp;&amp;</span>
+          <span class="n">draws</span><span class="p">(</span><span class="n">c</span><span class="p">.</span><span class="n">active</span><span class="o">-&gt;</span><span class="n">close</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">17</span><span class="p">).</span><span class="n">size</span><span class="p">()</span> <span class="o">==</span> <span class="mi">2</span><span class="p">,</span> <span class="s">"keep old mesh"</span><span class="p">);</span>
+    <span class="k">auto</span> <span class="n">removeTop</span> <span class="o">=</span> <span class="n">c</span><span class="p">.</span><span class="n">request</span><span class="p">();</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">c</span><span class="p">.</span><span class="n">deliver</span><span class="p">(</span><span class="n">removeTop</span><span class="p">,</span> <span class="n">build</span><span class="p">(</span><span class="nb">true</span><span class="p">,</span> <span class="nb">false</span><span class="p">)),</span> <span class="s">"remove upper"</span><span class="p">);</span>
+    <span class="n">check</span><span class="p">(</span><span class="o">!</span><span class="n">c</span><span class="p">.</span><span class="n">deliver</span><span class="p">(</span><span class="n">old</span><span class="p">,</span> <span class="n">build</span><span class="p">(</span><span class="nb">true</span><span class="p">,</span> <span class="nb">true</span><span class="p">)),</span> <span class="s">"late result"</span><span class="p">);</span>
+    <span class="k">for</span> <span class="p">(</span><span class="k">const</span> <span class="n">Mesh</span><span class="o">*</span> <span class="n">mesh</span> <span class="o">:</span> <span class="p">{</span><span class="o">&amp;</span><span class="n">c</span><span class="p">.</span><span class="n">active</span><span class="o">-&gt;</span><span class="n">close</span><span class="p">,</span> <span class="o">&amp;</span><span class="n">c</span><span class="p">.</span><span class="n">active</span><span class="o">-&gt;</span><span class="n">distant</span><span class="p">})</span> <span class="p">{</span>
+        <span class="n">check</span><span class="p">(</span><span class="n">draws</span><span class="p">(</span><span class="o">*</span><span class="n">mesh</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">17</span><span class="p">).</span><span class="n">size</span><span class="p">()</span> <span class="o">==</span> <span class="mi">1</span> <span class="o">&amp;&amp;</span> <span class="n">draws</span><span class="p">(</span><span class="o">*</span><span class="n">mesh</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">).</span><span class="n">size</span><span class="p">()</span> <span class="o">==</span> <span class="mi">1</span> <span class="o">&amp;&amp;</span>
+              <span class="n">draws</span><span class="p">(</span><span class="o">*</span><span class="n">mesh</span><span class="p">,</span> <span class="mi">16</span><span class="p">,</span> <span class="mi">17</span><span class="p">,</span> <span class="nb">true</span><span class="p">).</span><span class="n">empty</span><span class="p">(),</span> <span class="s">"old wall or shadow"</span><span class="p">);</span>
+    <span class="p">}</span>
+    <span class="k">auto</span> <span class="n">clear</span> <span class="o">=</span> <span class="n">c</span><span class="p">.</span><span class="n">request</span><span class="p">();</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">c</span><span class="p">.</span><span class="n">deliver</span><span class="p">(</span><span class="n">clear</span><span class="p">,</span> <span class="n">build</span><span class="p">(</span><span class="nb">false</span><span class="p">,</span> <span class="nb">false</span><span class="p">))</span> <span class="o">&amp;&amp;</span> <span class="o">!</span><span class="n">c</span><span class="p">.</span><span class="n">active</span><span class="p">,</span> <span class="s">"clear"</span><span class="p">);</span>
+    <span class="n">c</span><span class="p">.</span><span class="n">unload</span><span class="p">();</span>
+    <span class="n">c</span><span class="p">.</span><span class="n">wanted</span> <span class="o">=</span> <span class="nb">true</span><span class="p">;</span>
+    <span class="k">auto</span> <span class="n">newJob</span> <span class="o">=</span> <span class="n">c</span><span class="p">.</span><span class="n">request</span><span class="p">();</span>
+    <span class="n">check</span><span class="p">(</span><span class="n">first</span><span class="p">.</span><span class="n">revision</span> <span class="o">==</span> <span class="n">newJob</span><span class="p">.</span><span class="n">revision</span> <span class="o">&amp;&amp;</span>
+          <span class="o">!</span><span class="n">c</span><span class="p">.</span><span class="n">deliver</span><span class="p">(</span><span class="n">first</span><span class="p">,</span> <span class="n">build</span><span class="p">(</span><span class="nb">true</span><span class="p">,</span> <span class="nb">true</span><span class="p">))</span> <span class="o">&amp;&amp;</span>
+          <span class="n">c</span><span class="p">.</span><span class="n">deliver</span><span class="p">(</span><span class="n">newJob</span><span class="p">,</span> <span class="n">build</span><span class="p">(</span><span class="nb">true</span><span class="p">,</span> <span class="nb">false</span><span class="p">)),</span> <span class="s">"scene identity"</span><span class="p">);</span>
+    <span class="n">std</span><span class="o">::</span><span class="n">cout</span> <span class="o">&lt;&lt;</span> <span class="s">"dirty: 2744 1176 168 8, stale rejected, empty cleared</span><span class="se">\n</span><span class="s">"</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kt">int</span> <span class="nf">main</span><span class="p">()</span> <span class="p">{</span>
+    <span class="k">try</span> <span class="p">{</span> <span class="n">checkBuffers</span><span class="p">();</span> <span class="n">checkLamp</span><span class="p">();</span> <span class="n">checkRebuild</span><span class="p">();</span> <span class="p">}</span>
+    <span class="k">catch</span> <span class="p">(</span><span class="k">const</span> <span class="n">std</span><span class="o">::</span><span class="n">exception</span><span class="o">&amp;</span> <span class="n">e</span><span class="p">)</span> <span class="p">{</span> <span class="n">std</span><span class="o">::</span><span class="n">cerr</span> <span class="o">&lt;&lt;</span> <span class="n">e</span><span class="p">.</span><span class="n">what</span><span class="p">()</span> <span class="o">&lt;&lt;</span> <span class="sc">'\n'</span><span class="p">;</span> <span class="k">return</span> <span class="mi">1</span><span class="p">;</span> <span class="p">}</span>
+<span class="p">}</span>
+</code></pre></div></div>
+
+<h3 id="72-编译与抓帧步骤">7.2 编译与抓帧步骤</h3>
+
+<p>在一个新目录里放入本文的 Markdown 原稿，用 Visual Studio 的 x64 开发者 PowerShell 进入该目录。先提取代码，已有 <code class="language-plaintext highlighter-rouge">mesh.cpp</code> 时直接执行编译步骤。</p>
+
+<div class="language-powershell highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="nv">$post</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'.\2026-12-16-Terrain-Mesh-Batching.md'</span><span class="w">
+</span><span class="nv">$md</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Get-Content</span><span class="w"> </span><span class="nt">-LiteralPath</span><span class="w"> </span><span class="nv">$post</span><span class="w"> </span><span class="nt">-Raw</span><span class="w"> </span><span class="nt">-Encoding</span><span class="w"> </span><span class="nx">UTF8</span><span class="w">
+</span><span class="nv">$blocks</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="n">regex</span><span class="p">]::</span><span class="n">Matches</span><span class="p">(</span><span class="nv">$md</span><span class="p">,</span><span class="w"> </span><span class="s1">'(?ms)^\x60{3}cpp\r?\n(.*?)^\x60{3}\r?$'</span><span class="p">)</span><span class="w">
+</span><span class="kr">if</span><span class="w"> </span><span class="p">(</span><span class="nv">$blocks</span><span class="o">.</span><span class="nf">Count</span><span class="w"> </span><span class="o">-ne</span><span class="w"> </span><span class="mi">9</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="kr">throw</span><span class="w"> </span><span class="s1">'expected 9 C++ blocks'</span><span class="w"> </span><span class="p">}</span><span class="w">
+</span><span class="nv">$cpp</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">(</span><span class="nv">$blocks</span><span class="w"> </span><span class="o">|</span><span class="w"> </span><span class="n">ForEach-Object</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="bp">$_</span><span class="o">.</span><span class="n">Groups</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="nf">Value</span><span class="w"> </span><span class="p">})</span><span class="w"> </span><span class="o">-join</span><span class="w"> </span><span class="s2">"</span><span class="se">`n</span><span class="s2">"</span><span class="w">
+</span><span class="nv">$cpp</span><span class="w"> </span><span class="o">|</span><span class="w"> </span><span class="n">Out-File</span><span class="w"> </span><span class="nt">-FilePath</span><span class="w"> </span><span class="s1">'.\mesh.cpp'</span><span class="w"> </span><span class="nt">-Encoding</span><span class="w"> </span><span class="nx">utf8</span><span class="w"> </span><span class="nt">-NoClobber</span><span class="w"> </span><span class="nt">-NoNewline</span><span class="w">
+</span></code></pre></div></div>
+
+<div class="language-powershell highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="n">cl.exe</span><span class="w"> </span><span class="nx">/nologo</span><span class="w"> </span><span class="nx">/std:c</span><span class="o">++</span><span class="nx">17</span><span class="w"> </span><span class="nx">/EHsc</span><span class="w"> </span><span class="nx">/W4</span><span class="w"> </span><span class="nx">/WX</span><span class="w"> </span><span class="nx">/O2</span><span class="w"> </span><span class="nx">/utf-8</span><span class="w"> </span><span class="nx">mesh.cpp</span><span class="w">
+</span><span class="kr">if</span><span class="w"> </span><span class="p">(</span><span class="nv">$LASTEXITCODE</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="kr">throw</span><span class="w"> </span><span class="s1">'compile failed'</span><span class="w"> </span><span class="p">}</span><span class="w">
+</span><span class="o">.</span><span class="n">\mesh.exe</span><span class="w">
+</span><span class="nx">if</span><span class="w"> </span><span class="p">(</span><span class="nv">$LASTEXITCODE</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="kr">throw</span><span class="w"> </span><span class="s1">'mesh checks failed'</span><span class="w"> </span><span class="p">}</span><span class="w">
+</span></code></pre></div></div>
+
+<p>预期输出如下。</p>
+
+<div class="language-text highlighter-rouge"><div class="highlight"><pre class="highlight"><code>upper: first=6 byte=12 count=6 vertices=4..7
+lamp: groups=2 -&gt; 1 -&gt; separate
+dirty: 2744 1176 168 8, stale rejected, empty cleared
+</code></pre></div></div>
+
+<p>实验的顶点只有位置、法线和一组 UV，两个正面共用 <code class="language-plaintext highlighter-rouge">8 × 32 + 12 × 2 = 280</code> 字节有效几何。单画楼下仍然可能驻留 280 字节。若只保留楼下并重新打包，有效数据是 140 字节，底层分配器保留的容量则可能更大。比较显存时，分别记录有效长度、分配容量和等待栅栏回收的旧缓冲。</p>
+
+<p>把同一组输入搬进渲染器后，先固定相机，关闭会改变可见性的随机动画，抓主视图和阴影各一帧。按事件依次核对以下内容。</p>
+
+<ol>
+  <li><strong>输入装配。</strong> 记录缓冲资源编号、顶点步长、索引格式与绑定偏移。先确认两条命令指向同一对资源。</li>
+  <li><strong>索引解释。</strong> 在网格查看器里只选楼上命令。若接口显示元素起点，应看到 6。若显示相对绑定起点的字节偏移，应看到 12。六项解码为 <code class="language-plaintext highlighter-rouge">4,5,6,4,6,7</code>。</li>
+  <li><strong>剔除与投影。</strong> 主相机压低后楼上范围退出，阴影视图独立判断。再拆空楼上，等待新版本安装后重抓，近景、远景和投影都不应再出现楼上。</li>
+  <li><strong>编辑延迟。</strong> 给同一列记录标脏、任务开始、任务完成、上传出队、首次绘制的时间。任务已经完成但仍看见旧墙时，检查上传积压与版本拒收原因。</li>
+</ol>
+
+<h3 id="73-异常定位与验收">7.3 异常定位与验收</h3>
+
+<table>
+  <thead>
+    <tr>
+      <th>症状</th>
+      <th>先检查</th>
+      <th>修复方向</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>顶点都有，楼上却叠在楼下</td>
+      <td>后六项是否仍为 0～3</td>
+      <td>追加时加旧顶点数，或统一采用局部索引与一次基址</td>
+    </tr>
+    <tr>
+      <td>楼上缺一半，还多出楼下一角</td>
+      <td>元素起点 6 是否被直接当作字节</td>
+      <td>将单位转换放在后端接口边界</td>
+    </tr>
+    <tr>
+      <td>镜头贴地时楼上仍提交</td>
+      <td>单层包围盒、视图、尺寸许可</td>
+      <td>每层重置边界，区分主视图与阴影视图</td>
+    </tr>
+    <tr>
+      <td>只在拉远后看见旧墙</td>
+      <td>远景是否装了同一轮空结果</td>
+      <td>近景与远景分别检查旧数据</td>
+    </tr>
+    <tr>
+      <td>动画参数串层</td>
+      <td>参数记录游标和引用寿命</td>
+      <td>每个缓冲分开计数，延后释放</td>
+    </tr>
+    <tr>
+      <td>新墙偶尔又变成旧墙</td>
+      <td>场景、列坐标、请求版本、邻区输入版本</td>
+      <td>交付时校验，确保下一次有效请求仍在队列</td>
+    </tr>
+    <tr>
+      <td>命令数下降但移动更慢</td>
+      <td>可见三角形、传输字节和队首等待</td>
+      <td>比较拆批、保留独立对象和缩小构建单位的同场景数据</td>
+    </tr>
+  </tbody>
+</table>
+
+<p><strong>合批验收</strong></p>
+
+<ul>
+  <li>□ 两层共用缓冲时，单独绘制任一层都不会访问另一层的顶点。</li>
+  <li>□ 容量边界能切换缓冲，新缓冲从零寻址，不接受无效局部索引。</li>
+  <li>□ 灯身与挂钩的材质、动画参数、旋转和非均匀缩放均符合预期。</li>
+  <li>□ 连续编辑、切换场景和拆空整列都能回收旧范围，失败时仍保留可用画面。</li>
+  <li>□ 同时报告静止、移动和频繁编辑三组结果，保存主视图与阴影视图的抓帧。</li>
+</ul>
+
+<p>回到开头的两次绘制。只要楼上能独立退出视野，拆掉后连远处的影子也消失，保留两条范围就有明确的用途。若两位玩家看到的砖块数量不同，先回到<a href="/2026/12/16/block-world-architecture/">方块大世界的整体架构</a>核对同一格的状态和区块版本。</p>

@@ -9,7 +9,7 @@ title: 首页
 <li><a href="#rendering">Rendering Pipelines <span class="index-count">13 篇</span></a></li>
 <li><a href="#graphics">Lighting &amp; Effects <span class="index-count">9 篇</span></a></li>
 <li><a href="#open-world">Terrain &amp; Vegetation <span class="index-count">7 篇</span></a></li>
-<li><a href="#voxel-terrain">Voxel Terrain <span class="index-count">3 篇</span></a></li>
+<li><a href="#voxel-terrain">Voxel Terrain <span class="index-count">4 篇</span></a></li>
 <li><a href="#performance">GPU Architecture &amp; Performance <span class="index-count">5 篇</span></a></li>
 <li><a href="#gameplay">Gameplay &amp; Abilities <span class="index-count">5 篇</span></a></li>
 <li><a href="#networking">Networking &amp; Prediction <span class="index-count">4 篇</span></a></li>
@@ -66,10 +66,11 @@ title: 首页
 </ul>
 </section>
 <section id="voxel-terrain" class="topic-section" aria-labelledby="voxel-terrain-heading">
-<h2 id="voxel-terrain-heading">Voxel Terrain <span class="index-count">3 篇</span></h2>
+<h2 id="voxel-terrain-heading">Voxel Terrain <span class="index-count">4 篇</span></h2>
 <p>挖掉一格方块，隔壁区块为什么也要重建网格？两层楼共用一份缓冲后，怎样分别剔除和绘制？</p>
 <ul class="index-list">
 <li><span class="read-first">推荐先读</span><a href="{% link _posts/OpenWorld/Voxel/2026-12-16-Block-World-Architecture.html %}">方块大世界的整体架构</a><small>在两个区块的交界处开一扇窗，追踪加载、编辑、渲染、碰撞、联机与存档</small></li>
+<li><a href="{% link _posts/OpenWorld/Voxel/2026-12-17-Block-Lighting-with-Short-Cones.html %}">方块世界的移动端体素 GI</a><small>灯在六格外，为什么沿每个方向各采两次就能照亮一面墙？</small></li>
 <li><a href="{% link _posts/OpenWorld/Voxel/2026-12-16-Procedural-Terrain-Generation.html %}">方块大世界的程序化地形生成</a><small>同一个种子，为什么山形和树木会变？从区块边界的一棵树追到群系、密度场和生态调度</small></li>
 <li><a href="{% link _posts/OpenWorld/Voxel/2026-12-16-Terrain-Mesh-Batching.html %}">方块地形合批与局部重建</a><small>用两层楼的顶点、索引和挂件，拆解共享缓冲、分层剔除与局部更新</small></li>
 </ul>
