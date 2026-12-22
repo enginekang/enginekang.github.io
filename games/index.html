@@ -17,7 +17,7 @@ no_latex: true
         {% assign name = file.name | remove: '.html' -%}
         {% assign original = site.data.games[file.name] -%}
         {% assign game = site.data.demos[name] | default: original -%}
-        <a class="game-entry" id="demo-{{ name | escape }}" href="{{ file.name | url_encode | replace: '+', '%20' | prepend: '/games/' | relative_url | escape }}">
+        <a class="game-entry" id="demo-{{ name | escape }}" href="{{ '/games/play/' | relative_url }}?game={{ name | url_encode }}">
             {% if game.cover %}
             <img src="{{ game.cover | relative_url | escape }}" alt="" loading="lazy" width="1200" height="675">
             {% endif %}
